@@ -175,7 +175,9 @@ pub async fn list(State(app): Shared, Who(user): Who, asked: Result<Query<Search
     app.gate
         .run(move |s| {
             let mine = allowed(s, &user)?;
-            let names = if mine.is_none() {
+            let names = if asked.q.trim().is_empty() {
+                Vec::new() // 沒打字就不用認攝影機名稱，省下掃全部警報
+            } else if mine.is_none() {
                 s.channel_names()?
             } else {
                 cameras(s, &user)?.into_values().map(|c| c.name).collect()
