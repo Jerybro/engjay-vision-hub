@@ -144,7 +144,7 @@
 .find-grid .panel > * + * {
   margin-top: 10px;
 }
-.find > .warn {
+.at-find > .warn {
   margin-bottom: 16px;
 }
 .cards {

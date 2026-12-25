@@ -18,7 +18,7 @@ export function open(main) {
     tiles.length
       ? el(
           "div",
-          { class: "wall w2" },
+          { class: "screens w2" },
           tiles.map((t) => t.node),
         )
       : nothing("還沒有接影像的攝影機", link("places", {}, "去新增攝影機")),

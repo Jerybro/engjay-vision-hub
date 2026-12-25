@@ -141,7 +141,8 @@ function route() {
     else a.removeAttribute("aria-current");
   }
   leave();
-  main.className = page;
+  for (const box of document.querySelectorAll("dialog[open]")) box.close(); // 上一頁的對話框不留到下一頁
+  main.className = `at-${page}`; // 加字首，才不會和元件的樣式同名
   main.scrollTop = 0;
   fill(main);
   leave = pages[page].open(main, new URLSearchParams(query)) ?? (() => {});

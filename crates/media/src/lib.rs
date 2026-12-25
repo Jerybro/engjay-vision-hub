@@ -2,6 +2,7 @@
 
 mod clip;
 mod feed;
+mod pattern;
 mod segments;
 mod source;
 

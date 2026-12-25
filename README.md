@@ -5,6 +5,14 @@
 
 和其他平台的逐項比較，包括還沒做的，寫在 [docs/comparison.md](docs/comparison.md)。
 
+![總覽](docs/images/home.png)
+
+| 警報 | 報表 |
+|---|---|
+| ![警報](docs/images/events.png) | ![報表](docs/images/report.png) |
+
+截圖是示範資料，攝影機畫面是程式畫的，不是現場。
+
 ## 先試用
 
 需要 [Rust](https://rustup.rs) 1.88 以上和 [ffmpeg](https://ffmpeg.org)。
@@ -13,7 +21,7 @@
 cargo run --release -- demo
 ```
 
-打開 http://localhost:8720 。攝影機是測試圖樣，警報是假資料，放在 `demo-data`，不會碰到正式資料。
+打開 http://localhost:8720 。攝影機畫面是程式畫的，警報是假資料，放在 `demo-data`，不會碰到正式資料。
 
 ## 正式使用
 
@@ -23,7 +31,7 @@ cargo run --release -- demo
 cargo run --release
 ```
 
-沒有帳號時，只有這台電腦連得進來。這裡不做 HTTPS；要從外面連，前面請放一層有 HTTPS 的代理，不要直接開到網際網路。
+沒有帳號時，只有這台電腦連得進來。這裡不做 HTTPS；要從外面連，前面請放一層有 HTTPS 的代理，並先建好帳號，不要直接開到網際網路。
 
 | 環境變數 | 用途 | 預設 |
 |---|---|---|
@@ -53,7 +61,7 @@ cargo run --release
 
 - 攝影機：填 RTSP 或 HTTP 位址，存好後密碼不會再顯示。
 - 會自己送警報的 AI 裝置：在「系統與帳號」登記，把產生的網址填進裝置的上報平台。
-- 其他程式：在「系統與帳號」產生金鑰，請求加上 `Authorization: Bearer 金鑰`。
+- 其他程式：在「系統與帳號」產生金鑰，請求加上 `Authorization: Bearer 金鑰`。要即時收到新警報，接 `/api/events/stream`（SSE）。
 
 ## 限制
 
@@ -61,6 +69,10 @@ cargo run --release
 - 偵測和看圖都會漏、會錯，不能代替消防、保全或人員巡檢。
 - 警報影像可以把頭部打馬賽克，錄影和即時畫面不會。
 - 錄影和拍攝要符合當地的個資規定。
+
+## 還沒驗證的
+
+這些只用假的服務或自己做的影片測過，用之前請先試：真的 RTSP 攝影機、真的 LINE／Teams／信箱通知、真的看圖模型服務、各廠牌裝置的上報格式。
 
 ## 開發
 

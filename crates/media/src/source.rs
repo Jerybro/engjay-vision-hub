@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::Error;
+use crate::{Error, pattern};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
@@ -53,10 +53,7 @@ impl Source {
                 vec![path.to_string_lossy().into_owned()],
             ]
             .concat(),
-            Self::Pattern(seed) => {
-                let picture = format!("testsrc2=size=1280x720:rate=10,hue=h={}", seed * 47 % 360);
-                [words("-re -f lavfi -i"), vec![picture]].concat()
-            }
+            Self::Pattern(seed) => [words("-re -f lavfi -i"), vec![pattern::graph(seed % 1000)]].concat(),
         }
     }
 

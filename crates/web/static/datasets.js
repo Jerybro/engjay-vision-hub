@@ -160,8 +160,7 @@ export function open(main, params) {
         files,
         packed,
       ),
-      el("div", { class: "filters" }, only.node, clarity.node),
-      tabs,
+      el("div", { class: "between" }, tabs, el("div", { class: "tools" }, only.node, clarity.node)),
       grid,
       more,
     );

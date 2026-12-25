@@ -523,3 +523,14 @@ code.secret {
 .meter b {
   font-weight: 400;
 }
+.between {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.between .field > select {
+  width: auto;
+}

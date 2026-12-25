@@ -1,5 +1,5 @@
 /* 影像格 */
-.wall {
+.screens {
   display: grid;
   gap: 6px;
 }
@@ -18,7 +18,7 @@
 .w5 {
   grid-template-columns: repeat(5, 1fr);
 }
-.wall > .nothing {
+.screens > .nothing {
   grid-column: 1 / -1;
 }
 .tile {
@@ -29,7 +29,7 @@
   background: #0b130f;
 }
 .tile[role],
-.home .tile {
+.at-home .tile {
   cursor: pointer;
 }
 .tile canvas {
@@ -246,7 +246,7 @@ a.plain {
 .latest {
   grid-row: span 2;
 }
-.home .row {
+.at-home .row {
   padding-inline: 4px;
 }
 

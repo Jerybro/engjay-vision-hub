@@ -14,7 +14,7 @@ export function open(main, params) {
     big = null;
   let per = Number(localStorage.getItem("wall") ?? 9);
   let site = Number(params.get("site")) || null;
-  const grid = el("div", { class: "wall" });
+  const grid = el("div", { class: "screens" });
   const pager = el("span", { class: "pager" });
   const sizes = el("div", { class: "tabs", role: "group", "aria-label": "一次看幾台" });
   const sites = choose("地點", [[null, "全部地點"], ...hub.sites.map((s) => [s.id, s.body.name])], site, {
@@ -85,7 +85,7 @@ export function open(main, params) {
       });
       return t;
     });
-    grid.className = `wall w${Math.sqrt(per)}`;
+    grid.className = `screens w${Math.sqrt(per)}`;
     fill(
       grid,
       tiles.map((t) => t.node),
