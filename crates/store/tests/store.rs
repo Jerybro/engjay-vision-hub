@@ -21,6 +21,9 @@ fn draft(id: &str, at: i64) -> Draft {
         channel_id: "1".into(),
         channel_name: "倉庫_A".into(),
         happened_at: at,
+        severity: model::Severity::Medium,
+        task: None,
+        detail: String::new(),
         image: Ok(b"\xff\xd8\xff picture".to_vec()),
         areas: vec![],
     }
@@ -138,7 +141,7 @@ fn newer_database_is_refused_and_untouched() {
 fn token_and_device_names() {
     let (_f, store, _) = open();
     assert!(store.device_by_token("wrong").unwrap().is_none());
-    assert!(matches!(store.add_device("一號機", NOON), Err(Error::DeviceExists(_))));
+    assert!(matches!(store.add_device("一號機", NOON), Err(Error::NameTaken(_, _))));
 }
 
 #[test]

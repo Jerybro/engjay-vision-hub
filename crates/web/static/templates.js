@@ -1,0 +1,195 @@
+// 常見情境。選了只是先填好表單，每一項都還能改。
+
+const objects = (labels, check, more = {}) => ({ type: "objects", labels, confidence: 0.4, check, hold: 2, share: 80, ...more });
+const people = (check, more) => objects(["person"], check, more);
+const VEHICLES = ["car", "truck", "bus", "motorcycle"];
+const atLeast = (count) => ({ type: "count", compare: "at_least", count });
+const middle = { from: { x: 0.1, y: 0.6 }, to: { x: 0.9, y: 0.6 } };
+const cross = (every) => ({ type: "cross", ...middle, direction: "any", every });
+const ask = (question, key, kind = { type: "yes_no" }, pass = { type: "is", key, yes: true }) => [
+  { question, keys: [{ name: key, kind }], pass, wait: 0 },
+];
+const look = (seconds) => ({ type: "every", seconds });
+
+// [分類, [名稱, 警報類型, 程度, 入口, 看圖步驟, 說明]]
+const GROUPS = [
+  [
+    "人員安全",
+    [
+      ["有人進入禁區", "進入區域", "high", people(atLeast(1)), [], "人走進畫的區域就發"],
+      [
+        "跌倒",
+        "跌倒",
+        "high",
+        people(atLeast(1), { hold: 3 }),
+        ask("有沒有人倒在地上爬不起來？彎腰、蹲下、坐著都不算。", "有人倒地"),
+        "先找到人，再請看圖模型判斷",
+      ],
+      ["未戴安全帽", "未戴安全帽", "medium", people({ type: "pair", other: ["helmet"], present: false }), [], "模型要認得安全帽（helmet）"],
+      ["未穿反光衣", "未穿反光衣", "medium", people({ type: "pair", other: ["vest"], present: false }), [], "模型要認得反光衣（vest）"],
+      ["打架推擠", "打架", "high", people(atLeast(2)), ask("畫面中的人是否在打架或互相推擠？", "有衝突"), "兩個人以上才問看圖模型"],
+      ["攀爬", "攀高", "high", people(atLeast(1)), ask("有沒有人爬在圍籬、貨架、設備或車頂上？", "有人攀爬"), ""],
+    ],
+  ],
+  [
+    "人員管理",
+    [
+      ["離崗", "離崗", "medium", people({ type: "absent" }, { hold: 120 }), [], "崗位區域內連續 2 分鐘沒有人"],
+      ["人數過多", "人數超限", "medium", people(atLeast(10), { hold: 5 }), [], ""],
+      ["排隊過長", "排隊過長", "low", people(atLeast(6), { hold: 60 }), [], "把區域畫在排隊的地方"],
+      ["徘徊逗留", "逗留", "medium", people({ type: "stay", seconds: 120 }), [], "同一個人待超過 2 分鐘"],
+      ["玩手機", "玩手機", "low", people({ type: "pair", other: ["cell phone"], present: true }), [], "手機要拍得夠大才認得出來"],
+      ["抽菸", "抽菸", "medium", people(atLeast(1)), ask("有沒有人手上或嘴上有點著的香菸？", "有人抽菸"), ""],
+    ],
+  ],
+  [
+    "環境與設備",
+    [
+      [
+        "明火、濃煙",
+        "明火",
+        "high",
+        look(10),
+        ask("有沒有火焰或不正常的濃煙？燈光、反光、水蒸氣不算。", "有火或煙"),
+        "每 10 秒看一次；不能代替消防偵測器",
+      ],
+      ["漏液、積水", "漏水", "medium", look(60), ask("地上有沒有積水或漏出來的液體？", "有積水"), ""],
+      ["通道堵塞", "逃生通道堵塞", "medium", look(60), ask("通道或出口有沒有被東西擋住？", "被擋住"), ""],
+      ["遺留物品", "遺留物品", "medium", look(60), ask("有沒有沒人看管的包包、箱子或其他物品？", "有遺留物"), ""],
+      [
+        "門沒關",
+        "門未關",
+        "low",
+        look(60),
+        ask("門是開著還是關著？", "門", { type: "choice", options: ["開著", "關著"] }, { type: "equals", key: "門", text: "開著" }),
+        "",
+      ],
+      [
+        "儀表讀數",
+        "讀數超標",
+        "medium",
+        look(60),
+        ask("指針或數字儀表目前的讀數是多少？", "讀數", { type: "number" }, { type: "number", key: "讀數", compare: "at_least", value: 80 }),
+        "讀數由看圖模型判讀，請先用「試問一次」確認準不準",
+      ],
+    ],
+  ],
+  [
+    "車輛與計數",
+    [
+      ["人流計數", "人流", "low", people(cross(0), { hold: 0 }), [], "只計數，不發警報；數字在報表"],
+      ["車流計數", "車流", "low", objects(VEHICLES, cross(0), { hold: 0 }), [], "只計數，不發警報"],
+      ["違規停車", "違規停車", "medium", objects(VEHICLES, { type: "stay", seconds: 180 }), [], "同一台車停超過 3 分鐘"],
+      ["單向越線", "越線", "medium", people({ ...cross(1), direction: "to_right" }, { hold: 0 }), [], "只抓一個方向，每次都發"],
+      ["人車太近", "人車太近", "high", people({ type: "pair", other: ["truck", "forklift"], present: true }, { hold: 1 }), [], "人和車的框重疊就發"],
+    ],
+  ],
+  [
+    "自己設定",
+    [
+      ["用偵測模型", "", "medium", people(atLeast(1)), [], "從空白開始，由物件數量、停留、越線觸發"],
+      ["用一句話描述", "", "medium", look(30), ask("", "符合"), "寫一個問題，請看圖模型每隔幾秒看一次"],
+    ],
+  ],
+];
+
+export const templates = GROUPS.map(([title, items]) => ({
+  title,
+  items: items.map(([name, kind, severity, entry, steps, note]) => ({
+    name,
+    note,
+    needs: [entry.type === "objects" && "偵測模型", steps.length && "看圖模型"].filter(Boolean),
+    task: { name, kind, severity, entry, steps },
+  })),
+}));
+
+// 常見偵測類別的中文；沒列的照模型原本的名稱顯示
+const NAMES = {
+  person: "人",
+  bicycle: "腳踏車",
+  car: "汽車",
+  motorcycle: "機車",
+  bus: "公車",
+  truck: "貨車",
+  forklift: "堆高機",
+  train: "火車",
+  boat: "船",
+  backpack: "背包",
+  handbag: "手提包",
+  suitcase: "行李箱",
+  bottle: "瓶子",
+  cup: "杯子",
+  knife: "刀",
+  chair: "椅子",
+  laptop: "筆電",
+  "cell phone": "手機",
+  cat: "貓",
+  dog: "狗",
+  bird: "鳥",
+  umbrella: "雨傘",
+  helmet: "安全帽",
+  head: "沒戴帽的頭",
+  vest: "反光衣",
+  fire: "火",
+  smoke: "煙",
+  airplane: "飛機",
+  "traffic light": "紅綠燈",
+  "fire hydrant": "消防栓",
+  "stop sign": "停止標誌",
+  "parking meter": "停車計時器",
+  bench: "長椅",
+  horse: "馬",
+  sheep: "羊",
+  cow: "牛",
+  elephant: "大象",
+  bear: "熊",
+  zebra: "斑馬",
+  giraffe: "長頸鹿",
+  tie: "領帶",
+  frisbee: "飛盤",
+  skis: "滑雪板",
+  snowboard: "單板",
+  "sports ball": "球",
+  kite: "風箏",
+  "baseball bat": "球棒",
+  "baseball glove": "棒球手套",
+  skateboard: "滑板",
+  surfboard: "衝浪板",
+  "tennis racket": "網球拍",
+  "wine glass": "酒杯",
+  fork: "叉子",
+  spoon: "湯匙",
+  bowl: "碗",
+  banana: "香蕉",
+  apple: "蘋果",
+  sandwich: "三明治",
+  orange: "柳橙",
+  broccoli: "花椰菜",
+  carrot: "紅蘿蔔",
+  "hot dog": "熱狗",
+  pizza: "披薩",
+  donut: "甜甜圈",
+  cake: "蛋糕",
+  couch: "沙發",
+  "potted plant": "盆栽",
+  bed: "床",
+  "dining table": "餐桌",
+  toilet: "馬桶",
+  tv: "螢幕",
+  mouse: "滑鼠",
+  remote: "遙控器",
+  keyboard: "鍵盤",
+  microwave: "微波爐",
+  oven: "烤箱",
+  toaster: "烤麵包機",
+  sink: "水槽",
+  refrigerator: "冰箱",
+  book: "書",
+  clock: "時鐘",
+  vase: "花瓶",
+  scissors: "剪刀",
+  "teddy bear": "玩偶",
+  "hair drier": "吹風機",
+  toothbrush: "牙刷",
+};
+export const labelName = (code) => (NAMES[code] ? `${NAMES[code]}` : code);

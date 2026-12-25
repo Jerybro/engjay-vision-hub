@@ -1,30 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// 一組固定選項：代碼（存檔與 API 用）和中文名只寫在這裡一次。
-macro_rules! choices {
-    ($(#[$doc:meta])* $name:ident { $($(#[$note:meta])* $item:ident = $code:literal, $label:literal;)+ }) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum $name { $($(#[$note])* #[serde(rename = $code)] $item),+ }
-
-        impl $name {
-            pub const ALL: &[Self] = &[$(Self::$item),+];
-
-            pub const fn code(self) -> &'static str {
-                match self { $(Self::$item => $code),+ }
-            }
-
-            pub const fn label(self) -> &'static str {
-                match self { $(Self::$item => $label),+ }
-            }
-
-            pub fn from_code(code: &str) -> Option<Self> {
-                Self::ALL.iter().copied().find(|x| x.code() == code)
-            }
-        }
-    };
-}
-
 choices! {
     /// 人的判斷。只有人能改。
     Status {
@@ -43,6 +18,15 @@ choices! {
         Rejected = "rejected", "不同意";
         Unsure = "unsure", "看不出來";
         Failed = "failed", "複核失敗";
+    }
+}
+
+choices! {
+    /// 緊急程度，由低到高。
+    Severity {
+        Low = "low", "一般";
+        Medium = "medium", "注意";
+        High = "high", "緊急";
     }
 }
 
@@ -71,6 +55,11 @@ pub struct Draft {
     pub channel_id: String,
     pub channel_name: String,
     pub happened_at: i64,
+    pub severity: Severity,
+    /// 哪個 AI 任務發的；裝置送來的就沒有
+    pub task: Option<i64>,
+    /// 補充說明，例如規則算出來的人數
+    pub detail: String,
     /// 影像內容，或沒有影像的原因
     pub image: Result<Vec<u8>, String>,
     pub areas: Vec<Area>,
@@ -89,6 +78,10 @@ pub struct Action {
 pub struct Event {
     pub id: i64,
     pub device: String,
+    pub camera: Option<i64>,
+    pub task: Option<i64>,
+    pub severity: Severity,
+    pub detail: String,
     pub kind: String,
     pub channel_id: String,
     pub channel_name: String,

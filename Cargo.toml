@@ -16,14 +16,25 @@ ingest = { path = "crates/ingest" }
 search = { path = "crates/search" }
 report = { path = "crates/report" }
 verify = { path = "crates/verify" }
+brain = { path = "crates/brain" }
+media = { path = "crates/media" }
+notify = { path = "crates/notify" }
+engine = { path = "crates/engine" }
+assist = { path = "crates/assist" }
+dataset = { path = "crates/dataset" }
+detect = { path = "crates/detect" }
+rules = { path = "crates/rules" }
 web = { path = "crates/web" }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 chrono-tz = "0.10"
 csv = "1"
 getrandom = "0.3"
-hmac = "0.12"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "native-tls"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "cuda", "api-20"] }
 png = "0.17"
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
@@ -31,9 +42,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = "0.1"
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 tower = { version = "0.5", features = ["util"] }
+zip = { version = "9", default-features = false }
 ureq = { version = "3", features = ["json"] }
 
 # 不准：不安全的寫法、會讓服務當掉的寫法、把錯誤丟掉、亂印訊息

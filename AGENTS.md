@@ -8,3 +8,5 @@
 - 從外面讀進來的值用 `model::Reading`；不確定就進「看不懂的上報」，不猜。
 - 畫面文字一律用 `static/base.js` 的 `el()`、`fill()` 放進去，不拼 HTML 字串。
 - 看得見的文字用繁體中文、白話。版本庫不放密碼、裝置位址、現場影像、模型檔。
+- 加一頁或改頁面，要登記在 `crates/hub/tests/pages.rs` 的 `PAGES`；檢查會用瀏覽器真的開一次。
+- 加 API 用 `mod.rs` 的 `Paths::at`，一定要寫最低身分。加功能或補缺口時，同一次改好 `docs/comparison.md`。

@@ -3,27 +3,41 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 
+use brain::{Brain, Settings};
 use chrono_tz::Asia::Taipei;
 use model::{Draft, Status, Verdict};
 use serde_json::{Value, json};
 use store::Store;
-use verify::{Vlm, read_answer, step};
+use verify::{read_answer, step};
 
 fn open() -> (tempfile::TempDir, Store) {
     let folder = tempfile::tempdir().unwrap();
     let store = Store::open(folder.path(), Taipei).unwrap();
-    store.add_device("d", 0).unwrap();
+    let token = store.add_device("d", 0).unwrap();
+    let device = store.device_by_token(&token).unwrap().unwrap();
     let draft = Draft {
         source_id: "a".into(),
         kind: "FireDetection".into(),
         channel_id: "1".into(),
         channel_name: "鍋爐區".into(),
         happened_at: 0,
+        severity: model::Severity::High,
+        task: None,
+        detail: String::new(),
         image: Ok(b"\xff\xd8\xff picture".to_vec()),
         areas: vec![],
     };
-    store.save_event(1, &draft, 0).unwrap();
+    store.save_event(device, &draft, 0).unwrap();
     (folder, store)
+}
+
+fn talk(url: &str, model: &str, key: &str) -> Brain {
+    Brain::new(Settings {
+        url: url.into(),
+        model: model.into(),
+        key: key.into(),
+        embed_model: None,
+    })
 }
 
 /// 真的開一個 HTTP 服務，回一次答案，並把收到的請求傳回來。
@@ -66,10 +80,10 @@ fn a_real_round_trip_saves_the_opinion_but_not_the_status() {
     let (_f, store) = open();
     let (url, seen) = server(
         "200 OK",
-        says(r#"{"answer":"no","reason":"是燈光反射","caption":"鍋爐旁有反光"}"#),
+        says(r#"<think>想</think>{"answer":"no","reason":"是燈光反射","caption":"鍋爐旁有反光"}"#),
     );
     assert_eq!(
-        step(&store, &Vlm::new(&url, "看圖模型", "secret")).unwrap(),
+        step(&store, &talk(&url, "看圖模型", "secret")).unwrap(),
         (true, String::new())
     );
     let (head, sent) = seen.join().unwrap();
@@ -97,22 +111,18 @@ fn a_real_round_trip_saves_the_opinion_but_not_the_status() {
 fn offline_waits_but_refusal_is_recorded() {
     let (_f, store) = open();
     let (busy, _t) = server("503 Busy", String::new());
-    let (worked, problem) = step(&store, &Vlm::new(&busy, "m", "")).unwrap();
+    let (worked, problem) = step(&store, &talk(&busy, "m", "")).unwrap();
     assert!(!worked && !problem.is_empty());
     assert_eq!(store.event(1).unwrap().verdict, Verdict::None);
     let (refused, _t) = server("401 No", String::new());
-    assert!(step(&store, &Vlm::new(&refused, "m", "")).unwrap().0);
+    assert!(step(&store, &talk(&refused, "m", "")).unwrap().0);
     assert_eq!(store.event(1).unwrap().verdict, Verdict::Failed);
 }
 
 #[test]
 fn only_the_agreed_format_counts() {
     let good = r#"{"answer":"yes","reason":"r","caption":"c"}"#;
-    for text in [
-        good.to_owned(),
-        format!("```json\n{good}\n```"),
-        format!("<think>no no</think>\n{good}"),
-    ] {
+    for text in [good.to_owned(), format!("```json\n{good}\n```")] {
         assert_eq!(read_answer(&text).unwrap().verdict, Verdict::Supported, "{text}");
     }
     for text in [
@@ -131,6 +141,6 @@ fn only_the_agreed_format_counts() {
 fn missing_file_is_a_failure_not_a_loop() {
     let (folder, store) = open();
     std::fs::remove_dir_all(folder.path().join("images")).unwrap();
-    assert!(step(&store, &Vlm::new("http://127.0.0.1:9", "m", "")).unwrap().0);
+    assert!(step(&store, &talk("http://127.0.0.1:9", "m", "")).unwrap().0);
     assert_eq!(store.event(1).unwrap().verdict, Verdict::Failed);
 }

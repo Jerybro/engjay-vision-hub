@@ -1,23 +1,28 @@
 //! 警報的存取。
 
-use model::{Action, Draft, Event, Status, Verdict};
+use model::{Action, Camera, Draft, Event, Severity, Status, Verdict};
 use rusqlite::types::{Type, Value};
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 
 use crate::{Cursor, Error, Filter, Result, Store};
 
 const COLUMNS: &str = "e.id, d.name, e.kind, e.channel_id, e.channel_name, e.happened_at, e.received_at, e.image,
- e.image_note, e.areas, e.status, e.handled_at, e.verdict, e.verdict_reason, e.caption, e.verdict_model";
+ e.image_note, e.areas, e.status, e.handled_at, e.verdict, e.verdict_reason, e.caption, e.verdict_model,
+ e.camera, e.task, e.severity, e.detail";
 const JOINED: &str = "FROM events e JOIN devices d ON d.id = e.device_id";
 
 /// 資料庫裡的代碼換回選項；認不得就是資料壞了，不猜。
-fn code<T>(row: &Row<'_>, column: usize, find: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
+pub(crate) fn code<T>(row: &Row<'_>, column: usize, find: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
     let text: String = row.get(column)?;
     find(&text).ok_or_else(|| rusqlite::Error::InvalidColumnType(column, text, Type::Text))
 }
 
+pub(crate) fn json<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: usize) -> rusqlite::Result<T> {
+    let text: String = row.get(column)?;
+    serde_json::from_str(&text).map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
+}
+
 fn read(r: &Row<'_>) -> rusqlite::Result<Event> {
-    let areas: String = r.get(9)?;
     Ok(Event {
         id: r.get(0)?,
         device: r.get(1)?,
@@ -28,14 +33,17 @@ fn read(r: &Row<'_>) -> rusqlite::Result<Event> {
         received_at: r.get(6)?,
         image: r.get(7)?,
         image_note: r.get(8)?,
-        areas: serde_json::from_str(&areas)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, Type::Text, Box::new(e)))?,
+        areas: json(r, 9)?,
         status: code(r, 10, Status::from_code)?,
         handled_at: r.get(11)?,
         verdict: code(r, 12, Verdict::from_code)?,
         verdict_reason: r.get(13)?,
         caption: r.get(14)?,
         verdict_model: r.get(15)?,
+        camera: r.get(16)?,
+        task: r.get(17)?,
+        severity: code(r, 18, Severity::from_code)?,
+        detail: r.get(19)?,
     })
 }
 
@@ -47,13 +55,15 @@ impl Store {
             Err(reason) => (None, reason.as_str()),
         };
         let areas = serde_json::to_string(&draft.areas)?;
+        let camera = self.camera_for(device, &draft.channel_id, draft.task.is_some())?;
         self.pool.write(|db| {
             db.prepare_cached("UPDATE devices SET last_seen=? WHERE id=?")?
                 .execute(params![now, device])?;
             let added = db
                 .prepare_cached(
                     "INSERT INTO events(device_id, source_id, kind, channel_id, channel_name, happened_at, received_at,
-                     image, image_note, areas, status, verdict) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                     image, image_note, areas, status, verdict, camera, task, severity, detail)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                      ON CONFLICT(device_id, source_id) DO NOTHING",
                 )?
                 .execute(params![
@@ -68,12 +78,36 @@ impl Store {
                     image_note,
                     areas,
                     Status::Open.code(),
-                    Verdict::None.code()
+                    Verdict::None.code(),
+                    camera,
+                    draft.task,
+                    draft.severity.code(),
+                    draft.detail
                 ])?;
             let id = db
                 .prepare_cached("SELECT id FROM events WHERE device_id=? AND source_id=?")?
                 .query_row(params![device, draft.source_id], |r| r.get(0))?;
             Ok((id, added == 1))
+        })
+    }
+
+    /// 這個通道對應到哪台攝影機。平台自己發的，通道編號就是攝影機編號。
+    fn camera_for(&self, device: i64, channel: &str, own: bool) -> Result<Option<i64>> {
+        if own || device == self.own_id {
+            return Ok(channel.parse().ok());
+        }
+        let cameras = self.docs::<Camera>()?;
+        let matches = |c: &Camera| c.device == Some(device) && c.channel == channel;
+        Ok(cameras.into_iter().find(|c| matches(&c.body)).map(|c| c.id))
+    }
+
+    /// 攝影機改了對應的通道之後，把還沒歸屬的舊警報補上。
+    pub fn adopt_events(&self, camera: i64, device: i64, channel: &str) -> Result<usize> {
+        self.pool.write(|db| {
+            Ok(db.execute(
+                "UPDATE events SET camera=? WHERE camera IS NULL AND device_id=? AND channel_id=?",
+                params![camera, device, channel],
+            )?)
         })
     }
 
@@ -106,6 +140,17 @@ impl Store {
                 visit(read(row)?);
             }
             Ok(())
+        })
+    }
+
+    /// 每台攝影機還有幾筆未處理。
+    pub fn open_by_camera(&self) -> Result<Vec<(i64, i64)>> {
+        self.pool.read(|db| {
+            let sql = "SELECT camera, COUNT(*) FROM events WHERE status='open' AND camera IS NOT NULL GROUP BY camera";
+            let mut query = db.prepare_cached(sql)?;
+            Ok(query
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
         })
     }
 

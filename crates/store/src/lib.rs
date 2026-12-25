@@ -1,9 +1,14 @@
 //! 唯一碰資料庫與影像檔的地方。SQL 的值一律用參數帶入。
 
+mod docs;
 mod events;
 mod filter;
+mod notices;
+mod people;
 mod pool;
+mod samples;
 mod schema;
+mod video;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,8 +19,13 @@ use model::{Device, Pending};
 use rusqlite::{ErrorCode, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
+pub use docs::Saved;
 pub use filter::{Cursor, Filter};
+pub use notices::Notice;
+pub use samples::{Label, Sample};
+pub use video::{Crossing, Recording, Scene, SceneFilter};
 
+const OWN: &str = "平台 AI";
 const PENDING_KEPT: i64 = 500;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,13 +40,23 @@ pub enum Error {
     Random(getrandom::Error),
     #[error("資料庫是第 {found} 版，程式要第 {wanted} 版；請用相符的程式版本開啟")]
     Version { found: i64, wanted: i64 },
-    #[error("已經有叫「{0}」的裝置")]
-    DeviceExists(String),
+    #[error("已經有叫「{1}」的{0}")]
+    NameTaken(&'static str, String),
+    #[error("{0}")]
+    Unfit(String),
+    #[error("找不到這個{0}")]
+    NoDoc(&'static str),
+    #[error("找不到這個帳號")]
+    NoUser,
+    #[error("至少要留一個能用的系統管理者")]
+    LastAdmin,
+    #[error("找不到這個檔案")]
+    NoFile,
     #[error("找不到這筆警報")]
     NoEvent,
     #[error("這筆警報沒有影像")]
     NoImage,
-    #[error("這筆剛被別人處理過，請看最新狀態再決定")]
+    #[error("剛被別人改過，請看最新內容再決定")]
     Changed,
 }
 
@@ -46,6 +66,8 @@ pub struct Store {
     folder: PathBuf,
     zone: Tz,
     pool: pool::Pool,
+    /// 平台自己偵測到的警報記在這個裝置名下
+    own_id: i64,
 }
 
 /// 現場時區的某一刻換成時間戳。遇到日光節約跳過的那一小時就往後推。
@@ -73,13 +95,24 @@ fn random_hex<const N: usize>() -> Result<String> {
 
 impl Store {
     pub fn open(folder: &Path, zone: Tz) -> Result<Self> {
-        fs::create_dir_all(folder.join("images"))?;
+        for part in ["images", "recordings", "clips", "scenes", "models", "videos"] {
+            fs::create_dir_all(folder.join(part))?;
+        }
         let pool = pool::Pool::new(folder.join("hub.db"), zone);
         pool.write(schema::prepare)?;
+        let own_id = pool.write(|db| {
+            // 接收碼的雜湊是空字串，所以沒有任何接收碼能冒充它
+            db.execute(
+                "INSERT INTO devices(name, token_hash, created_at) VALUES(?,'',0) ON CONFLICT DO NOTHING",
+                [OWN],
+            )?;
+            Ok(db.query_row("SELECT id FROM devices WHERE token_hash=''", [], |r| r.get(0))?)
+        })?;
         Ok(Self {
             folder: folder.to_owned(),
             zone,
             pool,
+            own_id,
         })
     }
 
@@ -119,7 +152,7 @@ impl Store {
         });
         match done {
             Err(Error::Database(e)) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-                Err(Error::DeviceExists(name.to_owned()))
+                Err(Error::NameTaken("裝置", name.to_owned()))
             }
             other => other.map(|()| token),
         }
@@ -132,11 +165,17 @@ impl Store {
         })
     }
 
+    /// 平台自己。
+    pub fn own_device(&self) -> i64 {
+        self.own_id
+    }
+
+    /// 登記過的裝置，不含平台自己。
     pub fn devices(&self) -> Result<Vec<Device>> {
         self.pool.read(|db| {
             let mut query = db.prepare_cached(
                 "SELECT d.id, d.name, d.last_seen, (SELECT COUNT(*) FROM events WHERE device_id=d.id),
-                 (SELECT COUNT(*) FROM pending WHERE device_id=d.id) FROM devices d ORDER BY d.name",
+                 (SELECT COUNT(*) FROM pending WHERE device_id=d.id) FROM devices d WHERE d.token_hash<>'' ORDER BY d.name",
             )?;
             let rows = query.query_map([], |r| {
                 Ok(Device {
@@ -191,7 +230,7 @@ impl Store {
     }
 
     /// 存影像，檔名就是內容的雜湊；同一張圖只存一份。
-    fn save_image(&self, data: &[u8]) -> Result<String> {
+    pub fn save_image(&self, data: &[u8]) -> Result<String> {
         let kind = if data.starts_with(b"\x89PNG") { "png" } else { "jpg" };
         let name = format!("{}.{kind}", hash(data));
         let path = self.image_file(&name);
@@ -206,7 +245,7 @@ impl Store {
         Ok(name)
     }
 
-    fn image_file(&self, name: &str) -> PathBuf {
+    pub fn image_file(&self, name: &str) -> PathBuf {
         self.folder
             .join("images")
             .join(name.get(..2).unwrap_or("xx"))

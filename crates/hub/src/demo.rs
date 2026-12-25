@@ -2,7 +2,9 @@
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use model::{Status, Verdict};
+use model::docs::{Order, OrderNote, OrderState};
+use model::task::{Check, Compare, Direction, Entry, Objects, Point, Slot};
+use model::{Camera, Dataset, Severity, Site, Status, Task, Verdict};
 use serde_json::json;
 use store::{Filter, Store};
 
@@ -69,12 +71,181 @@ fn picture(x: f64, y: f64, w: f64, h: f64, shade: u8) -> Result<String, Failure>
     Ok(BASE64_STANDARD.encode(file))
 }
 
+/// 兩個地點、六台攝影機。畫面是 ffmpeg 產生的測試圖。
+fn places(store: &Store, device: i64, now: i64) -> Result<Vec<i64>, Failure> {
+    let site = |name: &str, note: &str| {
+        store.add_doc(
+            &Site {
+                name: name.into(),
+                note: note.into(),
+                plan: None,
+            },
+            now,
+        )
+    };
+    let sites = [site("示範一廠", "產線、倉庫")?, site("示範二廠", "碼頭、鍋爐")?];
+    let mut cameras = Vec::new();
+    for (i, name) in CHANNELS.iter().enumerate() {
+        let camera = Camera {
+            name: (*name).into(),
+            site: sites.get(i / 4).copied().unwrap_or_default(),
+            url: format!("demo:{}", i + 1),
+            active: true,
+            fps: 5,
+            record: i < 2,
+            keep_days: 1,
+            describe: 0,
+            device: Some(device),
+            channel: (i + 1).to_string(),
+            spot: Some(Point {
+                x: 0.15 + 0.3 * (i % 3) as f64,
+                y: 0.3 + 0.4 * (i % 4 / 3) as f64,
+            }),
+        };
+        cameras.push(store.add_doc(&camera, now)?);
+    }
+    Ok(cameras)
+}
+
+fn work(store: &Store, cameras: &[i64], now: i64) -> Result<(), Failure> {
+    let point = |x, y| Point { x, y };
+    let person = |check, hold| {
+        Entry::Objects(Objects {
+            labels: vec!["person".into()],
+            confidence: 0.4,
+            min_height: 0.05,
+            zones: Vec::new(),
+            ignore: Vec::new(),
+            check,
+            hold,
+            share: 80,
+        })
+    };
+    let night = vec![Slot {
+        days: (1..=7).collect(),
+        from: 22 * 60,
+        to: 6 * 60,
+    }];
+    let plans = [
+        (
+            "夜間倉庫有人",
+            3,
+            "進入區域",
+            Severity::High,
+            person(
+                Check::Count {
+                    compare: Compare::AtLeast,
+                    count: 1,
+                },
+                2,
+            ),
+            night,
+        ),
+        (
+            "大門人流",
+            0,
+            "人流",
+            Severity::Low,
+            person(
+                Check::Cross {
+                    from: point(0.1, 0.6),
+                    to: point(0.9, 0.6),
+                    direction: Direction::Any,
+                    every: 0,
+                },
+                0,
+            ),
+            vec![],
+        ),
+        (
+            "產線離崗",
+            1,
+            "離崗",
+            Severity::Medium,
+            person(Check::Absent, 60),
+            vec![],
+        ),
+    ];
+    for (name, at, kind, severity, entry, schedule) in plans {
+        let camera = cameras.get(at).copied().ok_or("示範攝影機不夠")?;
+        // 沒有模型時不能偵測，所以先停用
+        let task = Task {
+            name: name.into(),
+            camera,
+            active: false,
+            kind: kind.into(),
+            severity,
+            entry,
+            steps: vec![],
+            schedule,
+            cooldown: 60,
+            blur: true,
+        };
+        store.add_doc(&task, now)?;
+        if kind == "人流" {
+            for hour in 0..48 {
+                let busy = [
+                    2, 1, 0, 0, 0, 3, 12, 48, 66, 21, 15, 30, 52, 40, 18, 16, 25, 61, 44, 20, 9, 6, 4, 3,
+                ];
+                let count = busy.get(hour as usize % 24).copied().unwrap_or(0);
+                let at = store.midnight(store.day_hour(now).0) - 86_400 + hour * 3600;
+                if at < now - 3600 {
+                    store.add_crossings(
+                        store.docs::<Task>()?.last().map_or(0, |t| t.id),
+                        camera,
+                        at,
+                        count,
+                        count * 4 / 5,
+                    )?;
+                }
+            }
+        }
+    }
+    store.add_doc(
+        &Dataset {
+            name: "安全帽".into(),
+            classes: vec!["helmet".into(), "head".into(), "person".into()],
+        },
+        now,
+    )?;
+    for (title, state, note) in [
+        ("碼頭通道堆貨，請清出走道", OrderState::Todo, None),
+        ("鍋爐區補貼安全帽標示", OrderState::Doing, Some("標示已訂，週五到")),
+        ("更換一號產線燈管", OrderState::Done, Some("已更換")),
+    ] {
+        let notes = note.map(|text| OrderNote {
+            at: now - 3600,
+            who: "示範人員".into(),
+            text: text.into(),
+        });
+        let due = store.local(now + 3 * 86_400).format("%Y-%m-%d").to_string();
+        let order = Order {
+            title: title.into(),
+            event: None,
+            site: None,
+            owner: "示範人員".into(),
+            due: Some(due),
+            state,
+            notes: notes.into_iter().collect(),
+        };
+        store.add_doc(&order, now)?;
+    }
+    Ok(())
+}
+
 pub fn fill(store: &Store, now: i64) -> Result<(), Failure> {
-    if !store.devices()?.is_empty() {
+    if !store.docs::<Site>()?.is_empty() {
         return Ok(());
     }
     store.add_device("示範裝置", now)?;
-    let device = store.devices()?.first().map(|d| d.id).ok_or("示範裝置沒有建立")?;
+    let device = store
+        .devices()?
+        .iter()
+        .find(|d| d.name == "示範裝置")
+        .map(|d| d.id)
+        .ok_or("示範裝置沒有建立")?;
+    let cameras = places(store, device, now)?;
+    work(store, &cameras, now)?;
     let mut dice = Dice(20_261_225);
     for i in 0..240 {
         // 越近的日子越多；白天比晚上多
