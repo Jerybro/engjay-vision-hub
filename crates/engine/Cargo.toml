@@ -1,0 +1,29 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brain.workspace = true
+chrono.workspace = true
+detect.workspace = true
+image.workspace = true
+media.workspace = true
+model.workspace = true
+notify.workspace = true
+rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+store.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+chrono-tz.workspace = true
+tempfile.workspace = true
