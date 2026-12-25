@@ -86,6 +86,9 @@ pub struct Camera {
     /// 每幾秒請看圖模型描述一次畫面，之後可以用文字找；0 不做
     #[serde(default)]
     pub describe: u32,
+    /// 畫面太暗、太糊或被擋住時發警報
+    #[serde(default)]
+    pub clear: bool,
     /// 對應到哪台裝置的哪個通道
     #[serde(default)]
     pub device: Option<i64>,

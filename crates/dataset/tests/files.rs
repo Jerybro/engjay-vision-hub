@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use dataset::Trainer;
 use model::{Area, Dataset};
-use store::{Label, Store};
+use store::{Label, NewSample, Store, Wanted};
 
 fn with(count: u8) -> (tempfile::TempDir, Arc<Store>, i64, Dataset) {
     let folder = tempfile::tempdir().unwrap();
@@ -27,9 +27,15 @@ fn with(count: u8) -> (tempfile::TempDir, Arc<Store>, i64, Dataset) {
                 h: 0.5,
             },
         }];
-        store.add_sample(id, &picture, (64, 32), &boxes, "我", 0).unwrap();
+        let new = NewSample {
+            data: &picture,
+            size: (64, 32),
+            quality: "",
+            boxes: &boxes,
+        };
+        store.add_sample(id, &new, "我", 0).unwrap();
     }
-    for s in store.samples(id, "", 0, 1000).unwrap() {
+    for s in store.samples(id, &Wanted::default(), 0, 1000).unwrap() {
         store
             .label_sample(s.id, &s.state, "approved", &s.boxes, "我", 0)
             .unwrap();

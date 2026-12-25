@@ -6,7 +6,7 @@ use std::path::Path;
 
 use model::Dataset;
 use serde_json::json;
-use store::{Sample, Store};
+use store::{Sample, Store, Wanted};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -48,7 +48,11 @@ pub fn split(samples: &[Sample]) -> Vec<(bool, bool)> {
 }
 
 pub fn approved(store: &Store, dataset: i64) -> Result<Vec<Sample>, Error> {
-    let all = store.samples(dataset, "approved", 0, 1_000_000)?;
+    let wanted = Wanted {
+        state: "approved".into(),
+        ..Wanted::default()
+    };
+    let all = store.samples(dataset, &wanted, 0, 1_000_000)?;
     if all.is_empty() { Err(Error::Empty) } else { Ok(all) }
 }
 

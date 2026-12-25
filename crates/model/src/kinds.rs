@@ -25,6 +25,9 @@ const fn kind(code: &'static str, name: &'static str, words: &'static [&'static 
 /// 系統自己發的：攝影機沒有畫面
 pub const CAMERA_OFFLINE: &str = "CameraOffline";
 
+/// 系統自己發的：攝影機畫面看不清楚
+pub const CAMERA_UNCLEAR: &str = "CameraUnclear";
+
 /// 一收到就當緊急的類型
 const URGENT: [&str; 7] = [
     "FireDetection",
@@ -73,6 +76,7 @@ pub const KINDS: &[Kind] = &[
     kind("ForkliftOverspeedDetection", "堆高機超速", &["叉車超速"], "畫面中是否有堆高機在行駛"),
     kind("MovementDetection", "老鼠", &["鼠患"], "畫面中是否有老鼠"),
     kind(CAMERA_OFFLINE, "攝影機斷線", &["斷線", "離線", "沒畫面"], "畫面是否中斷"),
+    kind(CAMERA_UNCLEAR, "攝影機畫面不清楚", &["模糊", "太暗", "鏡頭髒", "被擋住"], "畫面是否太暗、模糊或被擋住"),
     kind("DogDetection", "犬隻", &["狗"], "畫面中是否有狗"),
 ];
 

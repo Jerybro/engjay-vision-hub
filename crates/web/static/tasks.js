@@ -1,5 +1,5 @@
 import { api, attempt, button, can, cameraName, dialog, el, fill, heading, hub, link, nothing, say, save, sure } from "./base.js";
-import { choose } from "./forms.js";
+import { choose, number, toggle } from "./forms.js";
 import { labelName, templates } from "./templates.js";
 import { taskForm } from "./task_form.js";
 
@@ -55,7 +55,7 @@ export function open(main) {
       "決定哪台攝影機、看什麼、什麼情況要發警報。",
       which.node,
       state.node,
-      can("manager") && [button("這些全部啟用", () => flipAll(true)), button("這些全部停用", () => flipAll(false))],
+      can("manager") && [button("這些全部啟用", () => flipAll(true)), button("這些全部停用", () => flipAll(false)), button("一起改內容", changeAll)],
       can("manager") && button("新增任務", pickTemplate, { class: "main" }),
     ),
     status,
@@ -94,6 +94,61 @@ export function open(main) {
       for (const t of some) await save("tasks", t, { ...t.body, active });
       load();
     });
+  }
+
+  /** 清單上看得到的任務一起改；沒勾的項目維持各自原本的。 */
+  function changeAll() {
+    const some = chosen();
+    if (!some.length) return say("清單上沒有任務");
+    const [first] = some;
+    const parts = [
+      ["改嚴重程度", choose("嚴重程度", Object.entries(SEVERITY), first.body.severity), "severity"],
+      ["改警報間隔", number("兩次警報至少隔", first.body.cooldown, { min: 5, max: 86_400, unit: "秒" }), "cooldown"],
+      [
+        "改時段",
+        choose(
+          "時段照哪個任務",
+          some.map((t) => [t.body.schedule, `${t.body.name}（${t.body.schedule.length ? "依時段" : "全天"}）`]),
+          first.body.schedule,
+        ),
+        "schedule",
+      ],
+    ].map(([name, field, key]) => {
+      const on = toggle(name, false, { onchange: () => (field.node.hidden = !on.read()) });
+      field.node.hidden = true;
+      return { on, field, key };
+    });
+    const change = button(
+      `修改這 ${some.length} 個任務`,
+      async () => {
+        const wanted = Object.fromEntries(parts.filter((p) => p.on.read()).map((p) => [p.key, p.field.read()]));
+        if (!Object.keys(wanted).length) return say("請先選要改什麼");
+        let done = 0;
+        const ok = await attempt(
+          async () => {
+            for (const t of some) {
+              await save("tasks", t, { ...t.body, ...wanted });
+              done++;
+            }
+          },
+          `已修改 ${some.length} 個任務`,
+          change,
+        );
+        if (!ok && done) say(`前 ${done} 個改好了，後面的沒有改`);
+        close();
+        load();
+      },
+      { class: "main" },
+    );
+    const close = dialog(
+      "一起改內容",
+      el(
+        "div",
+        {},
+        parts.map((p) => el("div", {}, p.on.node, p.field.node)),
+      ),
+      { actions: [change] },
+    );
   }
 
   function paint() {

@@ -28,6 +28,7 @@ fn camera(name: &str, device: Option<i64>) -> Camera {
         record: false,
         keep_days: 7,
         describe: 0,
+        clear: false,
         device,
         channel: "3".into(),
         spot: None,

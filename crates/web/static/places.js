@@ -104,12 +104,13 @@ function cameraForm(doc, devices, videos, done) {
         unit: "秒",
         hint: "0 是不做；5 秒以上。做了才能用文字找影片，需要看圖模型",
       });
+      const clear = forms.toggle("檢查畫面清不清楚", b.clear ?? !doc, { hint: "太暗、太糊或被擋住超過一分鐘就發警報；晚上會關燈的地方建議關掉" });
       const device = forms.choose("對應的裝置", [[null, "沒有"], ...devices.map((d) => [d.id, d.name])], b.device ?? null, {
         hint: "裝置送來的警報會歸到這台攝影機",
       });
       const channel = forms.text("裝置上的通道編號", b.channel, { maxlength: 60 });
       const active = forms.toggle("啟用", b.active ?? true);
-      const options = el("div", {}, el("div", { class: "fields" }, fps.node, keep.node, describe.node), record.node);
+      const options = el("div", {}, el("div", { class: "fields" }, fps.node, keep.node, describe.node), record.node, clear.node);
       draw();
       const node = el(
         "div",
@@ -129,6 +130,7 @@ function cameraForm(doc, devices, videos, done) {
         record: record.read(),
         keep_days: keep.read(),
         describe: describe.read(),
+        clear: clear.read(),
         device: device.read(),
         channel: channel.read(),
         spot: b.spot ?? null,

@@ -106,10 +106,45 @@ export function open(main, params) {
   function showSet(set) {
     let items = [],
       next = null;
+    const filter = { onchange: () => page() };
+    const only = forms.choose("類別", [["", "全部類別"], ...set.body.classes.map((c) => [c, labelName(c)])], "", filter);
+    const clarity = forms.choose(
+      "畫面",
+      [
+        [false, "全部"],
+        [true, "只看不清楚的"],
+      ],
+      false,
+      filter,
+    );
     const tabs = el("div", { class: "tabs" }),
       grid = el("div", { class: "samples" });
     const more = button("載入更多", () => page(next), { class: "more", hidden: true });
     const files = el("input", { type: "file", accept: "image/png,image/jpeg", multiple: true, hidden: true, onchange: upload });
+    const packed = el("input", {
+      type: "file",
+      accept: ".zip",
+      hidden: true,
+      onchange: async () => {
+        say("匯入中，檔案大時要等一下");
+        try {
+          const got = await api(`/api/datasets/${set.id}/import`, packed.files[0]);
+          say(
+            [
+              `匯入 ${got.added} 張，有框的等審核`,
+              got.same && `${got.same} 張已經有了，沒有更動`,
+              got.failed && `${got.failed} 張失敗（${got.problems[0]}）`,
+            ]
+              .filter(Boolean)
+              .join("，"),
+          );
+        } catch (error) {
+          say(error.message);
+        }
+        packed.value = "";
+        page();
+      },
+    });
     fill(
       body,
       heading(
@@ -119,10 +154,13 @@ export function open(main, params) {
         can("manager") && [
           button("修改", () => setForm(set, load)),
           button("上傳影像", () => files.click(), { class: "main" }),
+          button("匯入標註", () => packed.click(), { title: "YOLO 或 COCO 格式，影像和標註放在同一個 zip" }),
           el("a", { class: "button", href: `/api/datasets/${set.id}/export.zip`, download: true }, "匯出"),
         ],
         files,
+        packed,
       ),
+      el("div", { class: "filters" }, only.node, clarity.node),
       tabs,
       grid,
       more,
@@ -147,7 +185,9 @@ export function open(main, params) {
     }
 
     async function page(after = 0) {
-      const got = await api(`/api/datasets/${set.id}/samples?state=${state}&after=${after}`).catch((error) => say(error.message));
+      const got = await api(
+        `/api/datasets/${set.id}/samples?${new URLSearchParams({ state, after, class: only.read(), unclear: clarity.read() })}`,
+      ).catch((error) => say(error.message));
       if (gone || !got) return;
       items = after ? items.concat(got.items) : got.items;
       next = got.next;
@@ -173,10 +213,10 @@ export function open(main, params) {
             { type: "button", class: "sample", onclick: () => label(set, items, i, page) },
             el("img", { src: `/api/samples/${s.id}/image`, loading: "lazy", alt: "" }),
             el("span", { class: `state ${s.state}` }, stateName(s.state)),
-            el("small", {}, `${s.boxes.length} 個框`),
+            el("small", {}, `${s.boxes.length} 個框${s.quality ? `，${s.quality}` : ""}`),
           ),
         ),
-        !items.length && nothing(total ? "這個狀態沒有影像" : "還沒有影像", el("p", {}, "可以上傳，也可以在警報內容按「加入資料集」")),
+        !items.length && nothing(total ? "沒有符合條件的影像" : "還沒有影像", el("p", {}, "可以上傳，也可以在警報內容按「加入資料集」")),
       );
       more.hidden = !next;
     }

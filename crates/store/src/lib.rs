@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 pub use docs::Saved;
 pub use filter::{Cursor, Filter};
 pub use notices::Notice;
-pub use samples::{Label, Sample};
+pub use samples::{Label, NewSample, Sample, Wanted};
 pub use video::{Crossing, Recording, Scene, SceneFilter};
 
 const OWN: &str = "平台 AI";

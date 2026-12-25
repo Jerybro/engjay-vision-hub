@@ -284,9 +284,23 @@ async fn exporting_twice_does_not_break_the_first_download() {
         let mut out = std::io::Cursor::new(Vec::new());
         noise.write_to(&mut out, image::ImageFormat::Png).unwrap();
         store
-            .add_sample(set, &out.into_inner(), (1000, 1000), &[], "甲", 0)
+            .add_sample(
+                set,
+                &store::NewSample {
+                    data: &out.into_inner(),
+                    size: (1000, 1000),
+                    quality: "",
+                    boxes: &[],
+                },
+                "甲",
+                0,
+            )
             .unwrap();
-        for s in store.samples(set, "new", 0, 100).unwrap() {
+        let new = store::Wanted {
+            state: "new".into(),
+            ..store::Wanted::default()
+        };
+        for s in store.samples(set, &new, 0, 100).unwrap() {
             store.label_sample(s.id, "new", "approved", &[], "甲", 0).unwrap();
         }
     };

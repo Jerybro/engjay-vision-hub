@@ -95,6 +95,7 @@ fn places(store: &Store, device: i64, now: i64) -> Result<Vec<i64>, Failure> {
             record: i < 2,
             keep_days: 1,
             describe: 0,
+            clear: false,
             device: Some(device),
             channel: (i + 1).to_string(),
             spot: Some(Point {

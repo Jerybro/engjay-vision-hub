@@ -118,6 +118,22 @@ impl Store {
         Ok(all)
     }
 
+    /// 照編號由小到大，推送用。
+    pub fn next_events(&self, filter: &Filter, limit: usize) -> Result<Vec<Event>> {
+        let (clause, mut values) = filter.sql();
+        values.push((limit as i64).into());
+        let sql = format!("SELECT {COLUMNS} {JOINED} WHERE {clause} ORDER BY e.id LIMIT ?");
+        self.pool.read(|db| {
+            let mut query = db.prepare_cached(&sql)?;
+            let mut rows = query.query(params_from_iter(values))?;
+            let mut all = Vec::new();
+            while let Some(row) = rows.next()? {
+                all.push(read(row)?);
+            }
+            Ok(all)
+        })
+    }
+
     /// 一筆一筆交給 visit，不把整批放進記憶體；報表用。
     pub fn each_event(
         &self,

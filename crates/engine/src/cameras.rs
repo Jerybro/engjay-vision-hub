@@ -5,11 +5,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, PoisonError};
 
 use detect::Detector;
-use media::{Feed, Plan, Segment, Source};
+use media::{Feed, Frame, Plan, Segment, Source};
 use model::{Camera, Draft, Severity, Task, Trained, kinds};
 use store::Saved;
 
-use crate::seat::Seat;
+use crate::seat::{Clarity, Seat};
 use crate::{Engine, Eyes, lock, now, watcher};
 
 /// 斷線多久才發警報
@@ -116,6 +116,45 @@ impl Engine {
                 areas: Vec::new(),
             })?;
         }
+        self.check_clear()
+    }
+
+    /// 畫面太暗、太糊或被擋住，持續一陣子就發警報。
+    fn check_clear(&self) -> store::Result<()> {
+        let at = now();
+        let due: Vec<(i64, Arc<Frame>)> = {
+            let all = lock(&self.cameras);
+            all.feeds
+                .iter()
+                .filter(|(id, s)| s.clarity.due(at) && all.places.get(id).is_some_and(|c| c.clear))
+                .filter_map(|(id, s)| Some((*id, s.feed.frames().borrow().clone()?)))
+                .collect()
+        };
+        for (id, frame) in due {
+            // 解不開的畫面不是「看不清楚」，留給斷線那邊處理
+            let Ok(picture) = image::load_from_memory(&frame.jpeg) else {
+                continue;
+            };
+            let problem = detect::quality::judge(&picture);
+            let told = lock(&self.cameras)
+                .feeds
+                .get_mut(&id)
+                .and_then(|s| s.clarity.see(at, problem));
+            if let Some((since, problem)) = told {
+                self.alarm(&Draft {
+                    source_id: format!("unclear-{id}-{since}"),
+                    kind: kinds::CAMERA_UNCLEAR.into(),
+                    channel_id: id.to_string(),
+                    channel_name: self.place(id),
+                    happened_at: since,
+                    severity: Severity::Medium,
+                    task: None,
+                    detail: format!("畫面{problem}，已經超過一分鐘"),
+                    image: Ok(frame.jpeg.clone()),
+                    areas: Vec::new(),
+                })?;
+            }
+        }
         Ok(())
     }
 
@@ -128,6 +167,7 @@ impl Engine {
             stop,
             thread,
             told: false,
+            clarity: Clarity::default(),
         }
     }
 

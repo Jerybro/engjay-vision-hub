@@ -50,7 +50,7 @@ pub struct Shown {
     actions: Vec<Action>,
 }
 
-fn show(e: Event, actions: Vec<Action>) -> Shown {
+pub fn show(e: Event, actions: Vec<Action>) -> Shown {
     Shown {
         id: e.id,
         device: e.device,

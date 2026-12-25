@@ -1,6 +1,7 @@
 //! 用 ONNX 模型找出畫面裡的東西。模型檔由使用者提供；有 NVIDIA 顯示卡就用顯示卡。
 
 mod output;
+pub mod quality;
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};

@@ -105,10 +105,8 @@ impl From<dataset::Error> for ApiError {
         match error {
             E::Store(inner) => inner.into(),
             E::Detect(inner) => inner.into(),
-            E::Empty | E::Busy => Self::bad(error.to_string()),
-            E::File(_) | E::Zip(_) | E::Json(_) => {
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", error.to_string())
-            }
+            E::Empty | E::Busy | E::Import(_) | E::Zip(_) => Self::bad(error.to_string()),
+            E::File(_) | E::Json(_) => Self::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", error.to_string()),
         }
     }
 }

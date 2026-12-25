@@ -8,12 +8,13 @@ use axum::body::{Body, Bytes};
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
 use axum::response::Response;
+use dataset::Import;
 use detect::Detector;
 use engine::Eyes;
 use model::{Dataset, Trained, User};
 use serde::Deserialize;
 use serde_json::json;
-use store::{Label, Sample, Store};
+use store::{Label, NewSample, Sample, Store, Wanted};
 
 use super::docs::dataset;
 use super::{Reply, Shared, Who, camera, file, picture, receive, upright};
@@ -21,6 +22,7 @@ use crate::error::ApiError;
 use crate::now;
 
 const PAGE: usize = 60;
+const IMPORT: u64 = 4 * 1024 * 1024 * 1024;
 const KEEP_EXPORTS: Duration = Duration::from_secs(3600);
 const MODEL: u64 = 1024 * 1024 * 1024;
 
@@ -28,6 +30,10 @@ const MODEL: u64 = 1024 * 1024 * 1024;
 pub struct Page {
     #[serde(default)]
     state: String,
+    #[serde(default)]
+    class: String,
+    #[serde(default)]
+    unclear: bool,
     #[serde(default)]
     after: i64,
 }
@@ -38,11 +44,17 @@ pub async fn samples(
     Path(id): Path<i64>,
     asked: Result<Query<Page>, QueryRejection>,
 ) -> Reply {
-    let Query(Page { state, after }) = asked?;
+    let Query(Page {
+        state,
+        class,
+        unclear,
+        after,
+    }) = asked?;
+    let wanted = Wanted { state, class, unclear };
     app.gate
         .run(move |s| {
             dataset(s, &user, id)?;
-            let mut items = s.samples(id, &state, after, PAGE + 1)?;
+            let mut items = s.samples(id, &wanted, after, PAGE + 1)?;
             let more = items.len() > PAGE;
             items.truncate(PAGE);
             let next = items.last().filter(|_| more).map(|i| i.id);
@@ -67,9 +79,72 @@ fn add(store: &Store, user: &User, set: i64, camera: Option<i64>, data: &[u8]) -
     {
         return Err(ApiError::bad("這台攝影機和資料集不是同一個地點"));
     }
-    let (data, size) = upright(data)?;
-    let new = store.add_sample(set, &data, size, &[], &user.name, now())?;
+    let new = put_in(store, user, set, data, &[])?;
     Ok(Json(json!({"new": new})))
+}
+
+fn put_in(store: &Store, user: &User, set: i64, data: &[u8], boxes: &[Label]) -> Reply<bool> {
+    let (data, size) = upright(data)?;
+    let picture = image::load_from_memory(&data).map_err(detect::Error::from)?;
+    let new = NewSample {
+        data: &data,
+        size,
+        quality: detect::quality::judge(&picture).unwrap_or_default(),
+        boxes,
+    };
+    Ok(store.add_sample(set, &new, &user.name, now())?)
+}
+
+/// 匯入別處標好的 YOLO 或 COCO 壓縮檔；有框的直接等審核。
+pub async fn import(State(app): Shared, Who(user): Who, Path(id): Path<i64>, body: Body) -> Reply {
+    let name = format!("import-{}.zip", store::random_hex::<6>()?);
+    let who = user.clone();
+    let target = app
+        .gate
+        .run(move |s| {
+            dataset(s, &who, id)?; // 先確定能用，才肯收大檔
+            let folder = s.folder().join("exports");
+            std::fs::create_dir_all(&folder)?;
+            Ok::<_, ApiError>(folder.join(name))
+        })
+        .await?;
+    receive(body, target.clone(), IMPORT).await?;
+    app.gate
+        .run(move |s| {
+            let done = unpack(s, &user, id, &target);
+            std::fs::remove_file(&target)?;
+            done
+        })
+        .await
+}
+
+fn unpack(store: &Store, user: &User, id: i64, file: &std::path::Path) -> Reply {
+    let about = dataset(store, user, id)?;
+    let import = Import::open(std::fs::File::open(file)?)?;
+    let unknown: Vec<&str> = import
+        .classes
+        .iter()
+        .filter(|c| !about.classes.contains(c))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        let names = unknown.join("、");
+        return Err(ApiError::bad(format!("資料集還沒有這些類別，請先加上：{names}")));
+    }
+    let (mut added, mut same, mut failed) = (0, 0, Vec::new());
+    import.each(|name, data, boxes| {
+        match put_in(store, user, id, data, &boxes) {
+            Ok(true) => added += 1,
+            Ok(false) => same += 1,
+            Err(problem) => failed.push(format!("{name}：{}", problem.message)),
+        }
+        Ok::<_, ApiError>(())
+    })?;
+    store.note(&user.name, "匯入標註", &format!("{}：{added} 張", about.name), now())?;
+    let some: Vec<&String> = failed.iter().take(5).collect();
+    Ok(Json(
+        json!({"added": added, "same": same, "failed": failed.len(), "problems": some}),
+    ))
 }
 
 pub async fn upload(State(app): Shared, Who(user): Who, Path(id): Path<i64>, data: Bytes) -> Reply {

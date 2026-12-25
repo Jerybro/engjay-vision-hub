@@ -40,6 +40,7 @@ regex = "1"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
 sha2 = "0.10"
 tempfile = "3"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
@@ -48,7 +49,7 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi
 tokio-stream = "0.1"
 tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 tower = { version = "0.5", features = ["util"] }
-zip = { version = "9", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 ureq = { version = "3", features = ["json"] }
 
 # 不准：不安全的寫法、會讓服務當掉的寫法、把錯誤丟掉、亂印訊息

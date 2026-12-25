@@ -6,6 +6,7 @@ mod docs;
 mod events;
 mod media;
 mod people;
+mod push;
 mod secrets;
 mod system;
 
@@ -97,6 +98,7 @@ pub fn routes(_app: &Arc<App>) -> Router<Arc<App>> {
             Admin,
             post(docs::upload_plan).layer(DefaultBodyLimit::max(PICTURE)),
         )
+        .at("/api/events/stream", Viewer, get(push::stream))
         .at("/api/live", Viewer, get(media::live))
         .at("/api/cameras/health", Viewer, get(media::health))
         .at("/api/cameras/{id}/frame", Viewer, get(media::frame))
@@ -122,6 +124,11 @@ pub fn routes(_app: &Arc<App>) -> Router<Arc<App>> {
             "/api/datasets/{id}/samples/upload",
             Manager,
             post(data::upload).layer(DefaultBodyLimit::max(PICTURE)),
+        )
+        .at(
+            "/api/datasets/{id}/import",
+            Manager,
+            post(data::import).layer(DefaultBodyLimit::disable()),
         )
         .at("/api/datasets/{id}/samples/take", Operator, post(data::take))
         .at("/api/datasets/{id}/export.zip", Manager, get(data::export))
