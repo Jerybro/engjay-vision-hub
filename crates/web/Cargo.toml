@@ -1,0 +1,31 @@
+[package]
+name = "web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ingest.workspace = true
+model.workspace = true
+report.workspace = true
+search.workspace = true
+store.workspace = true
+verify.workspace = true
+axum.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tower.workspace = true

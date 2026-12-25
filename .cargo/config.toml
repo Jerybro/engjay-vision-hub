@@ -1,0 +1,2 @@
+[alias]
+all-checks = "run -q -p checks"

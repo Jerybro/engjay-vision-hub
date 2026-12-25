@@ -1,0 +1,3 @@
+#!/bin/sh
+# 啟用：git config core.hooksPath githooks
+exec cargo all-checks

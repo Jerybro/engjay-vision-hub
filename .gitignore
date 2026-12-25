@@ -1,0 +1,6 @@
+# 使用者資料與本機設定一律不進版本庫
+/data/
+/demo-data/
+.env
+/target/
+/.shots/
