@@ -143,6 +143,17 @@ impl Store {
         })
     }
 
+    /// 最晚存進來的一筆；裝置可能晚補送，所以看編號，不看發生時間。
+    pub fn newest(&self, filter: &Filter) -> Result<Option<Event>> {
+        let (clause, values) = filter.sql();
+        self.pool.read(|db| {
+            let sql = format!("SELECT {COLUMNS} {JOINED} WHERE {clause} ORDER BY e.id DESC LIMIT 1");
+            let mut query = db.prepare_cached(&sql)?;
+            let mut rows = query.query(params_from_iter(values))?;
+            Ok(rows.next()?.map(read).transpose()?)
+        })
+    }
+
     /// 每台攝影機還有幾筆未處理。
     pub fn open_by_camera(&self) -> Result<Vec<(i64, i64)>> {
         self.pool.read(|db| {
@@ -215,13 +226,19 @@ impl Store {
         })
     }
 
-    /// 還沒複核、而且有影像的，新的先做。
-    pub fn next_unverified(&self) -> Result<Option<Event>> {
+    /// 還沒複核、而且有影像的，新的先做；except 是這一輪先跳過的。
+    pub fn next_unverified(&self, except: &[i64]) -> Result<Option<Event>> {
         let id: Option<i64> = self.pool.read(|db| {
-            let mut query = db.prepare_cached(
-                "SELECT id FROM events WHERE verdict=? AND image IS NOT NULL ORDER BY id DESC LIMIT 1",
-            )?;
-            Ok(query.query_row([Verdict::None.code()], |r| r.get(0)).optional()?)
+            let sql = "SELECT id FROM events WHERE verdict=? AND image IS NOT NULL ORDER BY id DESC LIMIT ?";
+            let mut query = db.prepare_cached(sql)?;
+            let mut rows = query.query(params![Verdict::None.code(), except.len() as i64 + 1])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                if !except.contains(&id) {
+                    return Ok(Some(id));
+                }
+            }
+            Ok(None)
         })?;
         id.map(|id| self.event(id)).transpose()
     }

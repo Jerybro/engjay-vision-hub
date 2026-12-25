@@ -14,8 +14,11 @@ use rules::{Track, Tracker, Watch};
 use store::{Saved, Store};
 use tokio::sync::watch;
 
-use crate::looks::Look;
+use crate::looks::{Look, Round};
 use crate::{Engine, Eyes, blur, lock};
+
+/// 還有看圖步驟的任務：模型說不成立或沒回，過幾秒就再問；真正的警報間隔由看圖那邊算
+const ASK_AGAIN: u32 = 10;
 
 type Frames = watch::Receiver<Option<Arc<Frame>>>;
 
@@ -95,7 +98,15 @@ impl Watcher<'_> {
             self.jobs.entry(task.id).or_insert_with(|| Job {
                 version: task.version,
                 watch: match &task.body.entry {
-                    Entry::Objects(rule) => Some(Watch::new(rule.clone(), task.body.cooldown)),
+                    Entry::Objects(rule) => {
+                        let gap = task.body.cooldown;
+                        let gap = if task.body.steps.is_empty() {
+                            gap
+                        } else {
+                            gap.min(ASK_AGAIN)
+                        };
+                        Some(Watch::new(rule.clone(), gap))
+                    }
                     Entry::Every { .. } => None,
                 },
                 next_look: 0,
@@ -110,14 +121,9 @@ impl Watcher<'_> {
                 && seconds >= job.next_look
             {
                 job.next_look = seconds + i64::from(*every);
-                let task = Box::new(Saved::clone(task));
-                engine.look(Look::Task {
-                    task,
-                    frame: Arc::clone(frame),
-                    areas: Vec::new(),
-                    note: String::new(),
-                    picture: None,
-                });
+                if engine.may_ask(task, seconds) {
+                    engine.look(round(task, frame, Vec::new(), String::new(), None));
+                }
             }
         }
         if !on.iter().any(|t| matches!(t.body.entry, Entry::Objects(_))) {
@@ -152,7 +158,9 @@ impl Watcher<'_> {
                     .add_crossings(task.id, self.camera, seconds, crossed.to_right, crossed.to_left)
                     .map_err(|e| e.to_string())?;
             }
-            if let Some(fired) = fired {
+            if let Some(fired) = fired
+                && (task.body.steps.is_empty() || engine.may_ask(task, seconds))
+            {
                 let safe = if task.body.blur {
                     Some(hide_heads(&picture, &tracks)?)
                 } else {
@@ -171,14 +179,7 @@ impl Watcher<'_> {
                         ))
                         .map_err(|e| e.to_string())?;
                 } else {
-                    let (task, frame) = (Box::new(Saved::clone(task)), Arc::clone(frame));
-                    engine.look(Look::Task {
-                        task,
-                        frame,
-                        areas: fired.areas,
-                        note: fired.note,
-                        picture: safe,
-                    });
+                    engine.look(round(task, frame, fired.areas, fired.note, safe));
                 }
             }
         }
@@ -186,8 +187,24 @@ impl Watcher<'_> {
     }
 }
 
+fn round(task: &Saved<Task>, frame: &Arc<Frame>, areas: Vec<Area>, note: String, picture: Option<Vec<u8>>) -> Look {
+    Look::Task(Box::new(Round {
+        task: task.clone(),
+        frame: Arc::clone(frame),
+        areas,
+        picture,
+        next: 0,
+        notes: vec![note],
+    }))
+}
+
+/// 自己訓練的模型可能用中文當類別名稱
+fn is_person(label: &str) -> bool {
+    ["person", "人", "人員", "行人"].contains(&label)
+}
+
 fn hide_heads(picture: &DynamicImage, tracks: &[Track]) -> Result<Vec<u8>, String> {
-    let people: Vec<Area> = tracks.iter().filter(|t| t.label == "person").map(|t| t.area).collect();
+    let people: Vec<Area> = tracks.iter().filter(|t| is_person(&t.label)).map(|t| t.area).collect();
     let mut copy = picture.clone();
     blur::heads(&mut copy, &people)
         .and_then(|()| blur::jpeg(&copy))

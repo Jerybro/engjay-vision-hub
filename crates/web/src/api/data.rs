@@ -1,6 +1,7 @@
 //! 資料集、標註、模型、訓練。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -14,11 +15,13 @@ use serde::Deserialize;
 use serde_json::json;
 use store::{Label, Sample, Store};
 
-use super::{Reply, Shared, Who, camera, file, picture, picture_size, receive};
+use super::docs::dataset;
+use super::{Reply, Shared, Who, camera, file, picture, receive, upright};
 use crate::error::ApiError;
 use crate::now;
 
 const PAGE: usize = 60;
+const KEEP_EXPORTS: Duration = Duration::from_secs(3600);
 const MODEL: u64 = 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -31,32 +34,46 @@ pub struct Page {
 
 pub async fn samples(
     State(app): Shared,
-    Who(_): Who,
+    Who(user): Who,
     Path(id): Path<i64>,
     asked: Result<Query<Page>, QueryRejection>,
 ) -> Reply {
     let Query(Page { state, after }) = asked?;
     app.gate
         .run(move |s| {
+            dataset(s, &user, id)?;
             let mut items = s.samples(id, &state, after, PAGE + 1)?;
             let more = items.len() > PAGE;
             items.truncate(PAGE);
             let next = items.last().filter(|_| more).map(|i| i.id);
             let counts: serde_json::Map<_, _> = s.sample_counts(id)?.into_iter().map(|(k, n)| (k, n.into())).collect();
-            Ok::<_, store::Error>(Json(json!({"items": items, "next": next, "counts": counts})))
+            Ok::<_, ApiError>(Json(json!({"items": items, "next": next, "counts": counts})))
         })
         .await
 }
 
-fn add(store: &Store, user: &User, dataset: i64, data: &[u8]) -> Reply {
-    store.doc::<Dataset>(dataset)?;
-    let size = picture_size(data)?;
-    let new = store.add_sample(dataset, data, size, &[], &user.name, now())?;
+/// 看得到的那張影像。
+fn mine(store: &Store, user: &User, id: i64) -> Reply<(Sample, Dataset)> {
+    let sample = store.sample(id)?;
+    let about = dataset(store, user, sample.dataset)?;
+    Ok((sample, about))
+}
+
+fn add(store: &Store, user: &User, set: i64, camera: Option<i64>, data: &[u8]) -> Reply {
+    let about = dataset(store, user, set)?;
+    // 收進別的地點的資料集，等於給那邊的人看
+    if let (Some(site), Some(from)) = (about.site, camera)
+        && super::camera(store, user, from)?.site != site
+    {
+        return Err(ApiError::bad("這台攝影機和資料集不是同一個地點"));
+    }
+    let (data, size) = upright(data)?;
+    let new = store.add_sample(set, &data, size, &[], &user.name, now())?;
     Ok(Json(json!({"new": new})))
 }
 
 pub async fn upload(State(app): Shared, Who(user): Who, Path(id): Path<i64>, data: Bytes) -> Reply {
-    app.gate.run(move |s| add(s, &user, id, &data)).await
+    app.gate.run(move |s| add(s, &user, id, None, &data)).await
 }
 
 #[derive(Deserialize)]
@@ -82,8 +99,8 @@ pub async fn take(
     app.gate
         .run(move |s| match from {
             From::Event(event) => {
-                super::events::visible(s, &user, event)?;
-                add(s, &user, id, &std::fs::read(s.image_path(event)?)?)
+                let from = super::events::visible(s, &user, event)?.camera;
+                add(s, &user, id, from, &std::fs::read(s.image_path(event)?)?)
             }
             From::Camera(c) => {
                 camera(s, &user, c)?;
@@ -91,6 +108,7 @@ pub async fn take(
                     s,
                     &user,
                     id,
+                    Some(c),
                     &frame.ok_or_else(|| ApiError::missing("目前的畫面"))?.jpeg,
                 )
             }
@@ -98,8 +116,10 @@ pub async fn take(
         .await
 }
 
-pub async fn image(State(app): Shared, Who(_): Who, Path(id): Path<i64>) -> Reply<Response> {
-    app.gate.run(move |s| picture(s.image_file(&s.sample(id)?.image))).await
+pub async fn image(State(app): Shared, Who(user): Who, Path(id): Path<i64>) -> Reply<Response> {
+    app.gate
+        .run(move |s| picture(s.image_file(&mine(s, &user, id)?.0.image)))
+        .await
 }
 
 #[derive(Deserialize)]
@@ -141,8 +161,8 @@ pub async fn label(
     let Json(asked) = body?;
     app.gate
         .run(move |s| {
-            let sample = s.sample(id)?;
-            fits(&sample, &s.doc::<Dataset>(sample.dataset)?.body, &asked.boxes)?;
+            let (sample, about) = mine(s, &user, id)?;
+            fits(&sample, &about, &asked.boxes)?;
             let state = match asked.state.as_str() {
                 "labeled" => "labeled",
                 review @ ("approved" | "rejected") => {
@@ -165,20 +185,24 @@ pub async fn label(
         .await
 }
 
-pub async fn remove(State(app): Shared, Who(_): Who, Path(id): Path<i64>) -> Reply {
-    app.gate.run(move |s| s.remove_sample(id)).await?;
+pub async fn remove(State(app): Shared, Who(user): Who, Path(id): Path<i64>) -> Reply {
+    app.gate
+        .run(move |s| {
+            mine(s, &user, id)?;
+            Ok::<_, ApiError>(s.remove_sample(id)?)
+        })
+        .await?;
     Ok(Json(json!({"ok": true})))
 }
 
 /// 用目前的模型先框一次，人再改；只回傳建議，不存檔。
-pub async fn guess(State(app): Shared, Who(_): Who, Path(id): Path<i64>) -> Reply {
+pub async fn guess(State(app): Shared, Who(user): Who, Path(id): Path<i64>) -> Reply {
     let Eyes::Ready { detector, .. } = app.engine.eyes() else {
         return Err(ApiError::bad("還沒有可以用的偵測模型"));
     };
     app.gate
         .run(move |s| {
-            let sample = s.sample(id)?;
-            let classes = s.doc::<Dataset>(sample.dataset)?.body.classes;
+            let (sample, Dataset { classes, .. }) = mine(s, &user, id)?;
             let picture = image::open(s.image_file(&sample.image)).map_err(detect::Error::from)?;
             let found = detector
                 .find(&picture, 0.35)?
@@ -195,16 +219,30 @@ pub async fn guess(State(app): Shared, Who(_): Who, Path(id): Path<i64>) -> Repl
         .await
 }
 
-pub async fn export(State(app): Shared, Who(_): Who, Path(id): Path<i64>, request: Request) -> Reply<Response> {
+/// 匯出檔一小時後就清掉；還在下載的已經打開了，不受影響。
+fn drop_old(folder: &std::path::Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let age = entry.metadata()?.modified()?.elapsed().unwrap_or_default();
+        if age > KEEP_EXPORTS {
+            std::fs::remove_file(entry.path()).ok(); // Windows 上還有人在讀就刪不掉，下次再刪
+        }
+    }
+    Ok(())
+}
+
+pub async fn export(State(app): Shared, Who(user): Who, Path(id): Path<i64>, request: Request) -> Reply<Response> {
     let path = app
         .gate
         .run(move |s| {
-            let about = s.doc::<Dataset>(id)?.body;
+            let about = dataset(s, &user, id)?;
             let folder = s.folder().join("exports");
-            std::fs::create_dir_all(&folder).map_err(dataset::Error::from)?;
-            let path = folder.join(format!("dataset-{id}.zip"));
+            std::fs::create_dir_all(&folder)?;
+            drop_old(&folder)?;
+            // 每次各寫各的，別人正在下載的那份不會被蓋掉
+            let path = folder.join(format!("dataset-{id}-{}.zip", store::random_hex::<6>()?));
             dataset::zipped(s, id, &about, &path)?;
-            Ok::<_, dataset::Error>(path)
+            Ok::<_, ApiError>(path)
         })
         .await?;
     file(path, request, Some(format!("dataset-{id}.zip"))).await
@@ -234,13 +272,7 @@ pub async fn upload_model(
         .map(|c| c.trim().to_owned())
         .filter(|c| !c.is_empty())
         .collect();
-    let mut token = [0u8; 8];
-    getrandom::fill(&mut token).map_err(store::Error::Random)?;
-    let file: String = token
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .chain([".onnx".into()])
-        .collect();
+    let file = format!("{}.onnx", store::random_hex::<8>()?);
     let trained = Trained {
         name,
         note,
@@ -274,17 +306,17 @@ pub struct On {
 
 pub async fn measure(
     State(app): Shared,
-    Who(_): Who,
+    Who(user): Who,
     Path(id): Path<i64>,
     body: Result<Json<On>, JsonRejection>,
 ) -> Reply {
-    let Json(On { dataset }) = body?;
+    let Json(On { dataset: set }) = body?;
     app.gate
         .run(move |s| {
             let about = s.doc::<Trained>(id)?.body;
-            let on = s.doc::<Dataset>(dataset)?.body.name;
+            let on = dataset(s, &user, set)?.name;
             let detector = Detector::open(&s.folder().join("models").join(&about.file), &about.classes)?;
-            let score = json!({"dataset": on, "at": now(), "result": dataset::measure(s, dataset, &detector)?});
+            let score = json!({"dataset": on, "at": now(), "result": dataset::measure(s, set, &detector)?});
             s.change_doc::<Trained>(id, now(), |m| {
                 m.score = Some(score.clone());
                 Ok(())
@@ -301,14 +333,14 @@ pub struct Train {
 }
 
 pub async fn train(State(app): Shared, Who(user): Who, body: Result<Json<Train>, JsonRejection>) -> Reply {
-    let Json(Train { dataset, name }) = body?;
+    let Json(Train { dataset: set, name }) = body?;
     if !app.trainer.ready() {
         return Err(ApiError::bad("還沒設定訓練程式，做法見 README"));
     }
     let same = Arc::clone(&app);
     app.gate
         .run_shared(move |s| {
-            let about = s.doc::<Dataset>(dataset)?.body;
+            let about = dataset(s, &user, set)?;
             let trial = Trained {
                 name: name.clone(),
                 note: String::new(),
@@ -322,7 +354,7 @@ pub async fn train(State(app): Shared, Who(user): Who, body: Result<Json<Train>,
                 return Err(ApiError::bad("已經有同名的模型"));
             }
             s.note(&user.name, "開始訓練", &name, now())?;
-            same.trainer.start(Arc::clone(s), dataset, about, name, now())?;
+            same.trainer.start(Arc::clone(s), set, about, name, now())?;
             Ok::<_, ApiError>(Json(json!({"ok": true})))
         })
         .await

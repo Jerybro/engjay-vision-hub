@@ -100,18 +100,29 @@ export function open(main, params) {
   const position = () => (playing ? playing.start + video.currentTime : at);
   const jump = (seconds) => position() && seek(position() + seconds);
 
+  let asked = 0;
+  /** 這天的警報，一次 50 筆往前翻；最多列 500 筆，太多時講清楚。 */
+  async function alarmsOf(id, day_) {
+    const all = [];
+    let got;
+    do {
+      const before = got ? `&before=${got.next}` : "";
+      got = await api(`/api/events?camera=${id}&q=${encodeURIComponent(day_)}${before}`);
+      all.push(...got.items);
+    } while (got.next && all.length < 500);
+    return { all, total: got.total };
+  }
+
   async function load() {
+    const mine = ++asked;
     const first = midnight(),
       id = which.read();
     try {
       const day_ = date.value.replaceAll("-", "/");
-      const [recordings, events] = await Promise.all([
-        api(`/api/recordings?camera=${id}&from=${first}&to=${first + DAY}`),
-        api(`/api/events?camera=${id}&q=${encodeURIComponent(day_)}`),
-      ]);
-      if (gone) return;
+      const [recordings, events] = await Promise.all([api(`/api/recordings?camera=${id}&from=${first}&to=${first + DAY}`), alarmsOf(id, day_)]);
+      if (gone || mine !== asked) return; // 已經換到別台或別天
       parts = recordings;
-      const today = events.items.filter((x) => x.happened_at >= first && x.happened_at < first + DAY);
+      const today = events.all.filter((x) => x.happened_at >= first && x.happened_at < first + DAY);
       const place = (t) => `${Math.min(100, Math.max(0, ((t - first) / DAY) * 100))}%`;
       fill(
         line,
@@ -131,6 +142,7 @@ export function open(main, params) {
           ),
         ),
         !today.length && nothing("這天沒有警報"),
+        events.total > events.all.length && el("p", { class: "muted" }, `這天共 ${events.total} 筆，只列最近 ${events.all.length} 筆`),
       );
       const wanted = at && at >= first && at < first + DAY ? at - 5 : parts.at(-1)?.start;
       at = null;

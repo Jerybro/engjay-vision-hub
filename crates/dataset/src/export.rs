@@ -13,11 +13,38 @@ use zip::write::SimpleFileOptions;
 use crate::Error;
 
 /// 由影像內容決定放哪一邊，所以重匯出、再加新圖，舊的都不會換邊。
-pub fn is_validation(image: &str) -> bool {
+fn is_validation(image: &str) -> bool {
     image
         .get(..2)
         .and_then(|h| u8::from_str_radix(h, 16).ok())
         .is_some_and(|n| n < 51)
+}
+
+/// 每張放不放進（訓練, 驗證）。兩邊都至少要有一張，訓練工具才打得開；只有一張就兩邊都放。
+pub fn split(samples: &[Sample]) -> Vec<(bool, bool)> {
+    let mut sides: Vec<(bool, bool)> = samples
+        .iter()
+        .map(|s| (!is_validation(&s.image), is_validation(&s.image)))
+        .collect();
+    let order = || samples.iter().enumerate();
+    // 缺一邊時，挪雜湊最靠近那一邊的一張過去
+    let moved = if sides.iter().all(|(train, _)| *train) {
+        order()
+            .min_by_key(|(_, s)| &s.image)
+            .map(|(i, _)| (i, (samples.len() == 1, true)))
+    } else if sides.iter().all(|(_, validation)| *validation) {
+        order()
+            .max_by_key(|(_, s)| &s.image)
+            .map(|(i, _)| (i, (true, samples.len() == 1)))
+    } else {
+        None
+    };
+    if let Some((i, side)) = moved
+        && let Some(slot) = sides.get_mut(i)
+    {
+        *slot = side;
+    }
+    sides
 }
 
 pub fn approved(store: &Store, dataset: i64) -> Result<Vec<Sample>, Error> {
@@ -36,9 +63,16 @@ fn each(
     let class = |name: &str| about.classes.iter().position(|c| c == name);
     let mut coco = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
     let mut next = 0;
-    for s in &samples {
-        let validation = is_validation(&s.image);
-        let part = if validation { "val" } else { "train" };
+    let parts = samples
+        .iter()
+        .zip(split(&samples))
+        .flat_map(|(s, (train, validation))| {
+            let both = [(train, "train", false), (validation, "val", true)];
+            both.into_iter()
+                .filter(|(goes, ..)| *goes)
+                .map(move |(_, part, validation)| (s, part, validation))
+        });
+    for (s, part, validation) in parts {
         let stem = s.image.split('.').next().unwrap_or(&s.image);
         write(
             &format!("images/{part}/{}", s.image),

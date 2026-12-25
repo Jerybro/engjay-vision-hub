@@ -25,13 +25,16 @@ macro_rules! choices {
     };
 }
 
+pub mod address;
 pub mod docs;
 pub mod event;
 pub mod kinds;
 pub mod people;
 pub mod task;
 
-pub use docs::{Camera, Channel, Clip, Dataset, Doc, DocKind, Net, Order, OrderNote, OrderState, Route, Site, Trained};
+pub use docs::{
+    Camera, Channel, Clip, Dataset, Doc, DocKind, KEEP_DAYS, Net, Order, OrderNote, OrderState, Route, Site, Trained,
+};
 pub use event::{Action, Area, Device, Draft, Event, Pending, Reading, Severity, Status, Verdict};
 pub use people::{Audit, Key, Role, User};
 pub use task::{

@@ -47,8 +47,9 @@ impl Source {
                 vec![url.clone()],
             ]
             .concat(),
+            // 只當成影音檔開：內容如果其實是播放清單，會叫 ffmpeg 去開別的檔案
             Self::File(path) => [
-                words("-re -stream_loop -1 -i"),
+                words("-protocol_whitelist file -format_whitelist mov,matroska,avi -re -stream_loop -1 -i"),
                 vec![path.to_string_lossy().into_owned()],
             ]
             .concat(),
@@ -74,11 +75,8 @@ impl Source {
         match self {
             Self::Rtsp(url) | Self::Http(url) => {
                 let hidden = message.replace(url.as_str(), "（影像位址）");
-                let login = url
-                    .split_once("://")
-                    .and_then(|(_, rest)| rest.rsplit_once('@'))
-                    .map(|(login, _)| login);
-                login.map_or(hidden.clone(), |login| hidden.replace(login, "***"))
+                let secrets = model::address::secrets(url);
+                secrets.iter().fold(hidden, |text, s| text.replace(s, "***"))
             }
             Self::File(_) | Self::Pattern(_) => message.to_owned(),
         }

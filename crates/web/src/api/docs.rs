@@ -1,5 +1,7 @@
 //! 設定類資料的讀寫。共用的流程在這裡；每一種自己的規矩寫在 `Rules`。
 
+use std::path::PathBuf;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
@@ -10,7 +12,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use store::Store;
 
-use super::{Reply, Shared, Who, picture, picture_size, secrets};
+use super::media::may_play;
+use super::{Reply, Shared, Who, picture, secrets, upright};
 use crate::error::ApiError;
 use crate::{App, now};
 
@@ -26,6 +29,10 @@ trait Rules: Doc {
     fn prepare(&mut self, store: &Store, user: &User, old: Option<&Self>) -> Reply<()>;
     fn removable(_store: &Store, _id: i64) -> Reply<()> {
         Ok(())
+    }
+    /// 只屬於這一筆、要跟著刪掉的檔案。
+    fn file(&self, _store: &Store) -> Option<PathBuf> {
+        None
     }
 }
 
@@ -55,6 +62,9 @@ impl Rules for Site {
         if store.users()?.iter().any(|u| u.sites.contains(&id)) {
             return Err(ApiError::bad("還有帳號的權限綁在這個地點，請先調整"));
         }
+        if store.docs::<Dataset>()?.iter().any(|d| d.body.site == Some(id)) {
+            return Err(ApiError::bad("還有資料集屬於這個地點，請先調整"));
+        }
         Ok(())
     }
 }
@@ -66,10 +76,19 @@ impl Rules for Camera {
     fn hide(self) -> Self {
         secrets::hide_camera(self)
     }
-    fn prepare(&mut self, store: &Store, _user: &User, old: Option<&Self>) -> Reply<()> {
+    fn prepare(&mut self, store: &Store, user: &User, old: Option<&Self>) -> Reply<()> {
         store.doc::<Site>(self.site)?;
-        if let Some(old) = old {
-            secrets::keep_camera(self, old);
+        secrets::keep_camera(self, old).map_err(ApiError::bad)?;
+        may_play(store, user, &self.url)?;
+        // 裝置的通道對到哪台攝影機，決定警報歸誰看
+        let port = |c: &Self| c.device.map(|d| (d, c.channel.clone()));
+        if port(self).is_some() && port(self) != old.and_then(port) {
+            if !user.everywhere() {
+                return Err(ApiError::bad("對應的裝置要由看得到全部地點的管理者設定"));
+            }
+            if store.docs::<Self>()?.iter().any(|c| port(&c.body) == port(self)) {
+                return Err(ApiError::bad("這個裝置通道已經對應到別台攝影機"));
+            }
         }
         if self
             .device
@@ -105,7 +124,7 @@ impl Rules for Channel {
         secrets::hide_channel(self)
     }
     fn prepare(&mut self, _store: &Store, _user: &User, old: Option<&Self>) -> Reply<()> {
-        old.map_or(Ok(()), |old| secrets::keep_channel(self, old).map_err(ApiError::bad))
+        secrets::keep_channel(self, old).map_err(ApiError::bad)
     }
 }
 
@@ -117,7 +136,10 @@ impl Rules for Order {
         // 留言和它屬於哪筆警報，建立之後就不能從這裡改
         self.notes = old.map(|o| o.notes.clone()).unwrap_or_default();
         if let Some(old) = old {
-            (self.event, self.site) = (old.event, old.site);
+            self.event = old.event;
+            if old.event.is_some() {
+                self.site = old.site; // 地點跟著警報走
+            }
         } else if let Some(event) = self.event {
             let event = super::events::visible(store, user, event)?;
             self.site = event.camera.map_or(Ok(None), |c| camera_site(store, c))?;
@@ -128,9 +150,14 @@ impl Rules for Order {
 
 impl Rules for Dataset {
     fn site(&self, _store: &Store) -> store::Result<Result<Option<i64>, Everyone>> {
-        Ok(Err(Everyone))
+        Ok(Ok(self.site))
     }
-    fn prepare(&mut self, _store: &Store, _user: &User, old: Option<&Self>) -> Reply<()> {
+    fn prepare(&mut self, store: &Store, user: &User, old: Option<&Self>) -> Reply<()> {
+        match self.site {
+            Some(site) => drop(store.doc::<Site>(site)?),
+            None if !user.everywhere() => return Err(ApiError::bad("請選資料集屬於哪個地點")),
+            None => {}
+        }
         // 已經標好的框記的是類別名稱，拿掉或改名就對不起來
         if old.is_some_and(|o| o.classes.iter().any(|c| !self.classes.contains(c))) {
             return Err(ApiError::bad("類別只能增加，不能刪除或改名"));
@@ -155,6 +182,9 @@ impl Rules for Trained {
         (self.file, self.classes, self.score) = (old.file.clone(), old.classes.clone(), old.score.clone());
         Ok(())
     }
+    fn file(&self, store: &Store) -> Option<PathBuf> {
+        Some(store.folder().join("models").join(&self.file))
+    }
 }
 
 impl Rules for Clip {
@@ -168,6 +198,9 @@ impl Rules for Clip {
             ..old.clone()
         };
         Ok(())
+    }
+    fn file(&self, store: &Store) -> Option<PathBuf> {
+        Some(store.folder().join("clips").join(&self.file))
     }
 }
 
@@ -241,6 +274,11 @@ fn delete<T: Rules>(store: &Store, user: &User, id: i64) -> Reply<Value> {
         return Err(hidden::<T>());
     }
     T::removable(store, id)?;
+    if let Some(Err(e)) = old.file(store).map(std::fs::remove_file)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(ApiError::bad("檔案正在使用，現在刪不掉，請稍後再試"));
+    }
     store.remove_doc::<T>(id)?;
     store.note(&user.name, &format!("刪除{}", T::KIND.label()), &title(id, &old), now())?;
     Ok(json!({"ok": true}))
@@ -251,6 +289,16 @@ fn title<T: Doc>(id: i64, body: &T) -> String {
         format!("編號 {id}")
     } else {
         body.name().to_owned()
+    }
+}
+
+/// 看得到的資料集；裡面是現場影像，所以照地點分。
+pub fn dataset(store: &Store, user: &User, id: i64) -> Reply<Dataset> {
+    let found = store.doc::<Dataset>(id)?.body;
+    if sees(store, user, id, &found)? {
+        Ok(found)
+    } else {
+        Err(hidden::<Dataset>())
     }
 }
 
@@ -404,7 +452,7 @@ pub async fn upload_plan(State(app): Shared, Who(user): Who, Path(id): Path<i64>
 async fn save_plan(app: &App, user: User, id: i64, data: Bytes) -> Reply {
     app.gate
         .run(move |s| {
-            picture_size(&data)?;
+            let (data, _) = upright(&data)?;
             let name = s.save_image(&data)?;
             s.change_doc::<Site>(id, now(), |site| {
                 site.plan = Some(name.clone());

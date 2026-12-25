@@ -12,7 +12,7 @@ pub struct Segment {
     pub bytes: i64,
 }
 
-pub(crate) struct Segments {
+pub struct Segments {
     folder: PathBuf,
     list: PathBuf,
     read: usize,
@@ -62,7 +62,9 @@ impl Segments {
             ) else {
                 continue;
             };
-            let about = std::fs::metadata(self.folder.join(file))?;
+            let Ok(about) = std::fs::metadata(self.folder.join(file)) else {
+                continue; // 檔案已經不在，登記了也放不出來
+            };
             let end = about
                 .modified()?
                 .duration_since(UNIX_EPOCH)
@@ -76,6 +78,39 @@ impl Segments {
             });
         }
         Ok(new)
+    }
+
+    /// 程式被強制結束時留下的：清單上寫好的認回來，沒寫完的打不開，刪掉。
+    pub fn left_behind(folder: &Path) -> std::io::Result<Vec<Self>> {
+        let entries = match std::fs::read_dir(folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
+        };
+        let mut all = Vec::new();
+        for entry in entries {
+            let list = entry?.path();
+            if list.extension().is_some_and(|x| x == "csv") {
+                all.push(Self {
+                    folder: folder.to_owned(),
+                    list,
+                    read: 0,
+                });
+            }
+        }
+        Ok(all)
+    }
+
+    /// 這次啟動寫出來的所有影片檔。
+    pub fn files(&self) -> std::io::Result<Vec<String>> {
+        let run = self.list.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let mut all = Vec::new();
+        for entry in std::fs::read_dir(&self.folder)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".mp4") && name.split_once('-').is_some_and(|(r, _)| r == run) {
+                all.push(name);
+            }
+        }
+        Ok(all)
     }
 
     pub fn forget_list(&self) -> std::io::Result<()> {

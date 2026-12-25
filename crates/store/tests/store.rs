@@ -159,7 +159,7 @@ fn failed_checks_can_be_retried() {
     let (id, _) = store.save_event(device, &draft("a", NOON), NOON).unwrap();
     store.set_verdict(id, Verdict::Failed, "斷線", "", "m").unwrap();
     assert_eq!(store.verify_counts().unwrap(), (0, 1));
-    assert!(store.next_unverified().unwrap().is_none());
+    assert!(store.next_unverified(&[]).unwrap().is_none());
     assert_eq!(store.retry_failed().unwrap(), 1);
-    assert_eq!(store.next_unverified().unwrap().unwrap().id, id);
+    assert_eq!(store.next_unverified(&[]).unwrap().unwrap().id, id);
 }

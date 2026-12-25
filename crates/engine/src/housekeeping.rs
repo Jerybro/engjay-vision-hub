@@ -74,6 +74,11 @@ impl Engine {
             self.store
                 .drop_recordings(Some(camera.id), now() - i64::from(camera.body.keep_days) * DAY, AT_ONCE)?;
         }
+        // 攝影機刪了就沒有自己的天數，用預設的
+        for camera in self.store.removed_cameras()? {
+            self.store
+                .drop_recordings(Some(camera), now() - i64::from(model::KEEP_DAYS) * DAY, AT_ONCE)?;
+        }
         self.store.drop_scenes(now() - SCENES * DAY, AT_ONCE)?;
         let low = nearly_full(disk_free, disk_total);
         if low {

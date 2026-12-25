@@ -1,4 +1,4 @@
-import { api, attempt, button, can, dialog, el, fill, heading, nothing, say, sure } from "./base.js";
+import { api, attempt, button, can, dialog, el, fill, heading, hub, nothing, say, sure } from "./base.js";
 import * as forms from "./forms.js";
 import { boxEditor } from "./shapes.js";
 import { labelName } from "./templates.js";
@@ -23,15 +23,23 @@ const setForm = (doc, done) =>
     question: "刪除這個資料集？要先清空影像才能刪。",
     build: (b = {}) => {
       const name = forms.text("名稱", b.name, { maxlength: 40 });
+      const everywhere = !hub.user.sites.length;
+      const site = forms.choose(
+        "屬於哪個地點",
+        [...(everywhere ? [[null, "不分地點，只有看得到全部地點的人能用"]] : []), ...hub.sites.map((s) => [s.id, s.body.name])],
+        b.site ?? null,
+        { hint: "裡面是現場影像，只有看得到這個地點的人能用" },
+      );
       const classes = forms.text("類別", (b.classes ?? []).join("\n"), {
         type: "area",
         rows: 6,
         hint: "一行一個，順序會用在訓練。之後只能往下加，不能刪或改名",
       });
       return {
-        node: el("div", {}, name.node, classes.node),
+        node: el("div", {}, name.node, site.node, classes.node),
         read: () => ({
           name: name.read(),
+          site: site.read(),
           classes: classes
             .read()
             .split(/[\n,，]/)

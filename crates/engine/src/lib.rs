@@ -7,6 +7,7 @@ mod cameras;
 mod housekeeping;
 mod looks;
 mod notices;
+mod recover;
 mod seat;
 mod watcher;
 
@@ -29,7 +30,8 @@ pub use housekeeping::Machine;
 pub use notices::message;
 
 use cameras::Cameras;
-use looks::Look;
+use looks::{Look, Turns};
+use notices::Sending;
 
 /// 排隊等看圖模型的上限；滿了就放掉新的，並讓人看得到
 const LOOKS: usize = 32;
@@ -56,6 +58,8 @@ pub struct Engine {
     pub(crate) cameras: Mutex<Cameras>,
     pub(crate) eyes: RwLock<Eyes>,
     looks: SyncSender<Look>,
+    pub(crate) turns: Mutex<Turns>,
+    pub(crate) sending: Mutex<Sending>,
     /// 各部分最近一次的問題；好了就清掉
     problems: Mutex<BTreeMap<&'static str, String>>,
     machine: Mutex<Machine>,
@@ -103,14 +107,19 @@ impl Engine {
             cameras: Mutex::default(),
             eyes: RwLock::new(Eyes::None),
             looks,
+            turns: Mutex::default(),
+            sending: Mutex::default(),
             problems: Mutex::default(),
             machine: Mutex::default(),
             stop: AtomicBool::new(false),
             threads: Mutex::default(),
             this: Weak::clone(this),
         });
-        let work: [Work; 4] = [
-            Box::new(move |e| looks::run(e, &queue)),
+        engine.report("收拾上次留下的檔案", engine.recover().err().map(|e| e.to_string()));
+        // 這條不列入關閉時要等的：模型可能一兩分鐘才回，回來發現在關就不會再做事
+        let looker = Arc::clone(&engine);
+        std::thread::spawn(move || looks::run(&looker, &queue));
+        let work: [Work; 3] = [
             Box::new(|e| e.every(Duration::from_secs(1), "攝影機", Engine::tend_cameras)),
             Box::new(|e| e.every(Duration::from_secs(2), "通知", Engine::send_notices)),
             Box::new(|e| e.every(Duration::from_secs(5), "整理", Engine::keep_house)),
@@ -182,7 +191,17 @@ impl Engine {
     }
 
     pub(crate) fn look(&self, look: Look) {
+        let task = match &look {
+            Look::Task(round) => Some(round.task.id),
+            Look::Describe { .. } => None,
+        };
+        if let Some(id) = task {
+            self.asking(id, true);
+        }
         let full = self.looks.try_send(look).is_err();
+        if let (true, Some(id)) = (full, task) {
+            self.asking(id, false);
+        }
         self.report(
             "看圖排隊",
             full.then(|| "看圖模型來不及，有些畫面沒看；請拉長間隔或減少任務".to_owned()),
@@ -196,5 +215,6 @@ impl Engine {
             thread.join().ok();
         }
         self.close_cameras();
+        self.finish_sending();
     }
 }

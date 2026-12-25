@@ -7,7 +7,7 @@ mod source;
 
 pub use clip::{Piece, export};
 pub use feed::{Feed, Frame, Health, Plan};
-pub use segments::Segment;
+pub use segments::{Segment, Segments};
 pub use source::{Source, snapshot};
 
 #[derive(Debug, thiserror::Error)]

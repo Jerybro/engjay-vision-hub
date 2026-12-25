@@ -1,4 +1,4 @@
-import { api, attempt, button, el, fill, hub } from "./base.js";
+import { api, attempt, button, el, fill, hub, say } from "./base.js";
 import * as forms from "./forms.js";
 import { tile } from "./live.js";
 import { boxes, zoneEditor } from "./shapes.js";
@@ -44,7 +44,17 @@ function stepForm(step, order, camera, drop) {
     passForm;
 
   function keyRow(key) {
-    const name = el("input", { value: key.name, maxlength: 30, placeholder: "欄位名稱", "aria-label": "欄位名稱", onchange: drawRule });
+    let was = key.name;
+    /** 成立條件記的是欄位名稱，改名要跟著改。 */
+    const rename = () => {
+      const next = name.value.trim() || was;
+      name.value = next;
+      if (passForm) pass = passForm.read();
+      if (was && pass.key === was) pass = { ...pass, key: next };
+      [was, passForm] = [next, null];
+      drawRule();
+    };
+    const name = el("input", { value: key.name, maxlength: 30, placeholder: "欄位名稱", "aria-label": "欄位名稱", onchange: rename });
     const kind = forms.choose("答案格式", KINDS, key.kind.type, {
       onchange: () => {
         options.hidden = kind.read() !== "choice";
@@ -68,6 +78,7 @@ function stepForm(step, order, camera, drop) {
         button(
           "移除",
           () => {
+            if (passForm?.read().key === was) say("成立條件用的就是這個欄位，請重新選「什麼情況算成立」");
             rows.splice(rows.indexOf(row), 1);
             draw();
           },
@@ -338,7 +349,7 @@ export function taskForm(doc, preset, eyes, done) {
             ? [targets.node, el("div", { class: "fields" }, check.node), extra, el("div", { class: "fields" }, confidence.node, minHeight.node)]
             : seconds.node,
         );
-        modes.hidden = draw.node.hidden = !find;
+        modes.hidden = draw.node.hidden = blur.node.hidden = !find;
         if (!find && !steps.length) addStep();
       }
       function addStep(
@@ -437,7 +448,7 @@ export function taskForm(doc, preset, eyes, done) {
           steps: steps.map((s) => s.read()),
           schedule: schedule.read(),
           cooldown: cooldown.read(),
-          blur: blur.read(),
+          blur: type.read() === "objects" && blur.read(),
         };
       };
       return { node, read, close: () => view?.close() };

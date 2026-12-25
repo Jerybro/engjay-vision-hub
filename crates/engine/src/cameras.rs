@@ -131,7 +131,7 @@ impl Engine {
         }
     }
 
-    fn keep(&self, camera: i64, parts: &[Segment]) -> store::Result<()> {
+    pub(crate) fn keep(&self, camera: i64, parts: &[Segment]) -> store::Result<()> {
         parts.iter().try_for_each(|p| {
             self.store
                 .add_recording(camera, p.start, p.end, &format!("{camera}/{}", p.file), p.bytes)

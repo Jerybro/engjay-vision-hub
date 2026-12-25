@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-const PAGES: [(&str, &str); 14] = [
+const PAGES: [(&str, &str); 21] = [
     ("home", "最新警報"),
     ("wall", "即時影像"),
     ("events", "筆"),
@@ -25,9 +25,16 @@ const PAGES: [(&str, &str); 14] = [
     ("places", "示範一廠"),
     ("notices", "最近的通知"),
     ("admin", "這台電腦"),
+    ("admin?tab=devices", "看不懂的內容"),
+    ("admin?tab=users", "帳號"),
+    ("admin?tab=keys", "金鑰"),
+    ("admin?tab=audit", "操作紀錄"),
+    ("datasets?id=1", "類別"),
+    ("events?id=1", "筆"),
+    ("orders?id=1", "工單"),
 ];
 /// 出現就是有東西沒處理好。
-const BROKEN: [&str; 4] = ["[object ", ">undefined", "NaN", ">null<"];
+const BROKEN: [&str; 6] = ["[object ", ">undefined", "undefined<", "NaN", "Invalid Date", ">null<"];
 
 struct Running(Child);
 impl Drop for Running {
@@ -99,7 +106,11 @@ fn problems(html: &str, log: &str, expected: &str) -> Vec<String> {
         .map(|b| format!("畫面出現 {b}"))
         .collect();
     if !main.contains(expected) {
-        found.push(format!("沒看到「{expected}」"));
+        // 錯誤提示排在最後面，所以頭尾都留
+        let all: Vec<char> = main.chars().collect();
+        let part = |s: Option<&[char]>| s.unwrap_or(&all).iter().collect::<String>();
+        let shown = part(all.get(..1500)) + "……" + &part(all.get(all.len().saturating_sub(600)..));
+        found.push(format!("沒看到「{expected}」，畫面是：{shown}"));
     }
     found.extend(
         log.lines()
@@ -119,7 +130,10 @@ fn every_page_opens_without_errors() {
             let jobs: Vec<_> = some
                 .iter()
                 .map(|(page, expected)| {
-                    let (url, profile) = (format!("{address}/#{page}"), folder.path().join(page));
+                    let (url, profile) = (
+                        format!("{address}/#{page}"),
+                        folder.path().join(page.replace(['?', '='], "-")),
+                    );
                     scope.spawn(move || {
                         let (html, log) = open(&url, &profile);
                         (page, problems(&html, &log, expected))

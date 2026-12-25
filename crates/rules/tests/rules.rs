@@ -129,9 +129,10 @@ fn staying_counts_the_same_person_only() {
         play(stay.clone(), 3600, &vec![vec![at("person", 0.2, 0.6)]; 40]).0,
         [20]
     );
-    // 一直有人，但每兩秒換一個、站在不同地方
-    let changing: Vec<_> = (0..60)
-        .map(|i| vec![at("person", [0.08, 0.42][i / 10 % 2], [0.4, 0.95][i / 10 % 2])])
+    // 一直有人，但每兩秒換一個、站在不同地方；六秒後才有人再站到同一處
+    let spots = [(0.08, 0.4), (0.42, 0.95), (0.08, 0.95), (0.42, 0.4)];
+    let changing: Vec<_> = (0..80)
+        .map(|i| vec![at("person", spots[i / 10 % 4].0, spots[i / 10 % 4].1)])
         .collect();
     assert!(play(stay.clone(), 3600, &changing).0.is_empty());
     // 被擋住一秒還算同一個

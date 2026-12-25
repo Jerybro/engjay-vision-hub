@@ -63,7 +63,7 @@
 | 用文字找影片 | [NVIDIA VSS](https://docs.nvidia.com/vss/latest/)、[Frigate](https://docs.frigate.video/)、[Verkada](https://www.verkada.com/updates/ai-powered-search/) | 有 | 找的是每隔幾秒一次的畫面描述，不是逐格；要接看圖模型 |
 | 影片問答、摘要 | NVIDIA VSS | 有 | 答案附出處，編號對不上的會拿掉 |
 | AI 複核警報 | NVIDIA VSS | 有 | |
-| 錄影、時間軸、剪片段保存 | Frigate | 有 | 用攝影機原本的畫質，不重新壓縮 |
+| 錄影、時間軸、剪片段保存 | Frigate | 有 | RTSP 用攝影機原本的畫質；其他來源會重新壓縮 |
 | 改善工單 | [Intenseye](https://www.intenseye.com/) | 有 | 待處理、處理中、已完成、已確認 |
 | 安全分數 | Intenseye | 沒有 | 計分方式要由使用者訂，不自己編一個分數 |
 | 人臉辨識 | Frigate | 沒有 | 要有模型，也要先處理個資同意 |

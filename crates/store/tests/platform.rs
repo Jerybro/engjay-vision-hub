@@ -131,11 +131,13 @@ fn notices_start_from_now_and_are_queued_once() {
     store.save_event(own, &draft("new", "1", None), 0).unwrap();
     assert_eq!(store.queue_notices(0, |_| vec![7, 8]).unwrap(), 2);
     assert_eq!(store.queue_notices(0, |_| vec![7, 8]).unwrap(), 0);
-    let first = store.waiting_notices().unwrap().remove(0);
+    assert_eq!(store.waiting_channels().unwrap(), [7, 8]);
+    let first = store.waiting_notices(7).unwrap().remove(0);
     for _ in 0..5 {
         store.retry_notice(first.id, "連不上").unwrap();
     }
-    assert_eq!(store.waiting_notices().unwrap().len(), 1, "試滿就停，不影響另一個");
+    let left = [7, 8].map(|c| store.waiting_notices(c).unwrap().len());
+    assert_eq!(left, [0, 1], "試滿就停，不影響另一個");
 }
 
 #[test]

@@ -430,6 +430,7 @@ dependencies = [
 name = "dataset"
 version = "0.1.0"
 dependencies = [
+ "chrono-tz",
  "detect",
  "image",
  "model",
@@ -437,6 +438,7 @@ dependencies = [
  "serde",
  "serde_json",
  "store",
+ "tempfile",
  "thiserror",
  "zip",
 ]
@@ -1139,6 +1141,7 @@ dependencies = [
 name = "media"
 version = "0.1.0"
 dependencies = [
+ "model",
  "tempfile",
  "thiserror",
  "tokio",

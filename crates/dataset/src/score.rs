@@ -7,7 +7,7 @@ use serde::Serialize;
 use store::{Label, Store};
 
 use crate::Error;
-use crate::export::{approved, is_validation};
+use crate::export::{approved, split};
 
 /// 平常用的門檻，算查準、查全用
 const USUAL: f32 = 0.35;
@@ -94,7 +94,12 @@ fn tally(classes: &[String], truth: &[Label], found: &[(String, f32, Area)], all
 pub fn measure(store: &Store, dataset: i64, detector: &Detector) -> Result<Score, Error> {
     let wanted = store.doc::<Dataset>(dataset)?.body.classes;
     let all = approved(store, dataset)?;
-    let validation: Vec<_> = all.iter().filter(|s| is_validation(&s.image)).cloned().collect();
+    let validation: Vec<_> = all
+        .iter()
+        .zip(split(&all))
+        .filter(|(_, (_, validation))| *validation)
+        .map(|(s, _)| s.clone())
+        .collect();
     let validation_only = validation.len() >= 10;
     let samples = if validation_only { validation } else { all };
     let mut hits = vec![(0, Vec::new()); wanted.len()];

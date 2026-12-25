@@ -38,10 +38,10 @@ pub fn export(ffmpeg: &Path, pieces: &[Piece], from: i64, to: i64, target: &Path
         ));
     }
     std::fs::write(&list, text)?;
+    let part = target.with_extension("part");
     let limit = Duration::from_secs(60 + (to - first.start.max(from)).unsigned_abs());
     let mut done = Err(Error::Failed("剪輯失敗".into()));
     for encoder in ENCODERS {
-        let part = target.with_extension("part");
         let mut child = command(ffmpeg)
             .args(["-y", "-f", "concat", "-safe", "0", "-i"])
             .arg(&list)
@@ -62,12 +62,19 @@ pub fn export(ffmpeg: &Path, pieces: &[Piece], from: i64, to: i64, target: &Path
             .stderr(Stdio::null())
             .spawn()
             .map_err(Error::NoFfmpeg)?;
-        if wait(&mut child, limit)? {
-            std::fs::rename(&part, target)?;
-            done = Ok(());
-            break;
+        // 顯示卡壓不動或卡住，都換處理器再試
+        match wait(&mut child, limit) {
+            Ok(true) => {
+                done = std::fs::rename(&part, target).map_err(Error::from);
+                break;
+            }
+            Ok(false) => {}
+            Err(e) => done = Err(e),
         }
     }
     std::fs::remove_file(&list)?;
+    if done.is_err() && part.exists() {
+        std::fs::remove_file(&part)?;
+    }
     done
 }

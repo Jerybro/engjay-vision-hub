@@ -4,8 +4,8 @@ use model::{Area, Point};
 
 use crate::{Found, center, foot, overlap};
 
-/// 多久沒看到就當作離開
-const LOST: i64 = 2000;
+/// 多久沒看到就當作離開；被經過的人車擋一下不算
+pub(crate) const LOST: i64 = 5000;
 
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -13,8 +13,6 @@ pub struct Track {
     pub label: String,
     pub area: Area,
     pub score: f32,
-    /// 上一次看到時腳的位置
-    pub before: Option<Point>,
     seen: i64,
 }
 
@@ -69,7 +67,6 @@ impl Tracker {
             };
             if !*used && !*done {
                 (*used, *done) = (true, true);
-                track.before = Some(track.foot());
                 (track.area, track.score, track.seen) = (one.area, one.score, at);
             }
         }
@@ -80,7 +77,6 @@ impl Tracker {
                 label: one.label.clone(),
                 area: one.area,
                 score: one.score,
-                before: None,
                 seen: at,
             });
         }

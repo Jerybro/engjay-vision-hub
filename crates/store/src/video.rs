@@ -127,6 +127,16 @@ impl Store {
             .read(|db| Ok(db.query_row("SELECT COALESCE(SUM(bytes), 0) FROM recordings", [], |r| r.get(0))?))
     }
 
+    /// 還有錄影，但攝影機已經刪掉的。
+    pub fn removed_cameras(&self) -> Result<Vec<i64>> {
+        self.pool.read(|db| {
+            let sql =
+                "SELECT DISTINCT camera FROM recordings WHERE camera NOT IN (SELECT id FROM docs WHERE kind='cameras')";
+            let mut query = db.prepare_cached(sql)?;
+            Ok(query.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// 刪掉 before 之前結束的錄影；camera 不指定就是全部、最舊的先刪。回傳刪了幾段。
     pub fn drop_recordings(&self, camera: Option<i64>, before: i64, limit: usize) -> Result<usize> {
         let old: Vec<Recording> = self.pool.read(|db| {
@@ -234,6 +244,14 @@ impl Store {
         self.folder.join("scenes").join(name)
     }
 
+    /// 這個檔有沒有登記成錄影。
+    pub fn has_recording(&self, file: &str) -> Result<bool> {
+        self.pool.read(|db| {
+            let sql = "SELECT EXISTS(SELECT 1 FROM recordings WHERE file=?)";
+            Ok(db.prepare_cached(sql)?.query_row([file], |r| r.get(0))?)
+        })
+    }
+
     /// 刪掉 before 之前的畫面描述和它的影像，一次最多 limit 筆。
     pub fn drop_scenes(&self, before: i64, limit: usize) -> Result<usize> {
         let old: Vec<(i64, String)> = self.pool.read(|db| {
@@ -282,7 +300,17 @@ impl Store {
         })
     }
 
-    /// 記住一個數字，例如「通知處理到第幾筆」。
+    pub fn set_mark(&self, name: &str, value: i64) -> Result<()> {
+        self.pool.write(|db| {
+            db.execute(
+                "INSERT INTO marks(name, value) VALUES(?1, ?2) ON CONFLICT(name) DO UPDATE SET value=?2",
+                params![name, value],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// 記住的數字，例如「通知處理到第幾筆」。
     pub fn mark(&self, name: &str) -> Result<Option<i64>> {
         self.pool.read(|db| {
             Ok(db

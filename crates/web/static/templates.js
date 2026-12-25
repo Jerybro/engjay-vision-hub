@@ -81,7 +81,14 @@ const GROUPS = [
       ["車流計數", "車流", "low", objects(VEHICLES, cross(0), { hold: 0 }), [], "只計數，不發警報"],
       ["違規停車", "違規停車", "medium", objects(VEHICLES, { type: "stay", seconds: 180 }), [], "同一台車停超過 3 分鐘"],
       ["單向越線", "越線", "medium", people({ ...cross(1), direction: "to_right" }, { hold: 0 }), [], "只抓一個方向，每次都發"],
-      ["人車太近", "人車太近", "high", people({ type: "pair", other: ["truck", "forklift"], present: true }, { hold: 1 }), [], "人和車的框重疊就發"],
+      [
+        "人車太近",
+        "人車太近",
+        "high",
+        people({ type: "pair", other: ["truck", "forklift"], present: true }, { hold: 1 }),
+        [],
+        "人有一半以上和車重疊就發，前後站得近也算",
+      ],
     ],
   ],
   [

@@ -269,6 +269,9 @@ impl Task {
         self.steps.iter().try_for_each(Step::check)?;
         match &self.entry {
             Entry::Objects(objects) => objects.check(),
+            Entry::Every { .. } if self.blur => {
+                Err("每幾秒看圖的任務沒有人形框，頭部打不了馬賽克；請改用物件偵測，或關掉馬賽克".into())
+            }
             Entry::Every { seconds } if self.steps.is_empty() => {
                 Err(format!("每 {seconds} 秒看一次，要看什麼？請加一個看圖步驟"))
             }

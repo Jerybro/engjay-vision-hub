@@ -9,7 +9,9 @@ mod people;
 mod secrets;
 mod system;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,6 +23,9 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post, put};
+use image::codecs::jpeg::JpegEncoder;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader};
 use model::Role::{Admin, Manager, Operator, Viewer};
 use model::{Camera, Role, User};
 use store::Store;
@@ -205,14 +210,27 @@ async fn file(path: PathBuf, request: Request, name: Option<String>) -> Reply<Re
 
 /// 把上傳的內容寫進檔案；超過上限、斷線就刪掉不留半個檔。
 async fn receive(body: Body, target: PathBuf, most: u64) -> Reply<()> {
-    let part = target.with_extension("part");
-    let done = write_all(body, &part, most).await;
-    if done.is_ok() {
-        tokio::fs::rename(&part, &target).await?;
-    } else {
+    // 每次上傳各用各的暫存檔，同時傳同名的也不會混在一起
+    let part = target.with_extension(format!("{}.part", store::random_hex::<6>()?));
+    let done = match write_all(body, &part, most).await {
+        Ok(()) => place(&part, &target).await,
+        failed => failed,
+    };
+    if done.is_err() {
         tokio::fs::remove_file(&part).await?;
     }
     done
+}
+
+/// 先占住檔名再換上去；兩個人同時傳同名的，只有一個會成功。
+async fn place(part: &std::path::Path, target: &std::path::Path) -> Reply<()> {
+    match tokio::fs::File::create_new(target).await {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(ApiError::bad("已經有同名的檔案"));
+        }
+        other => drop(other?),
+    }
+    Ok(tokio::fs::rename(part, target).await?)
 }
 
 async fn write_all(body: Body, part: &std::path::Path, most: u64) -> Reply<()> {
@@ -235,13 +253,30 @@ async fn write_all(body: Body, part: &std::path::Path, most: u64) -> Reply<()> {
     Ok(file.flush().await?)
 }
 
-/// 上傳的圖要真的打得開，回傳寬高。
-fn picture_size(data: &[u8]) -> Reply<(u32, u32)> {
+/// 轉正後的圖，和它的寬高。
+type Upright<'a> = (Cow<'a, [u8]>, (u32, u32));
+
+/// 上傳的圖要真的打得開，回傳（圖, 寬高）。手機照片常是躺著存、另外註明要轉幾度，這裡先轉正，後面才不會各看各的。
+fn upright(data: &[u8]) -> Reply<Upright<'_>> {
     let unreadable = || ApiError::bad("這不是 JPEG 或 PNG 圖片");
     if !data.starts_with(b"\xff\xd8\xff") && !data.starts_with(b"\x89PNG") {
         return Err(unreadable());
     }
-    image::load_from_memory(data)
-        .map(|p| (p.width(), p.height()))
-        .map_err(|_broken| unreadable())
+    let read = || {
+        let mut decoder = ImageReader::new(Cursor::new(data))
+            .with_guessed_format()?
+            .into_decoder()?;
+        let turn = decoder.orientation()?;
+        let mut picture = DynamicImage::from_decoder(decoder)?;
+        if turn == Orientation::NoTransforms {
+            return Ok((Cow::Borrowed(data), (picture.width(), picture.height())));
+        }
+        picture.apply_orientation(turn);
+        let mut turned = Vec::new();
+        picture
+            .to_rgb8()
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut turned, 95))?;
+        Ok::<_, image::ImageError>((Cow::Owned(turned), (picture.width(), picture.height())))
+    };
+    read().map_err(|_broken| unreadable())
 }

@@ -8,6 +8,7 @@ use argon2::Argon2;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use model::{Role, User};
 use store::Store;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::error::ApiError;
 use crate::gate::Gate;
@@ -21,6 +22,8 @@ const NOBODY: &str = concat!(
     "00000000000000000000000000000000$",
     "0000000000000000000000000000000000000000000000000000000000000000"
 );
+/// 有這些標頭代表中間經過代理
+const RELAYED: [&str; 4] = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
 const MINUTE: Duration = Duration::from_secs(60);
 
 fn hex(bytes: &[u8]) -> String {
@@ -67,15 +70,38 @@ pub fn this_computer() -> User {
     }
 }
 
-#[derive(Default)]
+/// 算一次密碼要 19 MB 記憶體，所以同時只算兩個；再多就排隊，隊太長就請對方晚點再來
+const AT_ONCE: usize = 2;
+const QUEUE: usize = 32;
+
 pub struct Access {
-    failures: Mutex<HashMap<String, VecDeque<Instant>>>,
+    tries: Mutex<HashMap<String, VecDeque<Instant>>>,
+    queue: Semaphore,
+    working: Semaphore,
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            tries: Mutex::default(),
+            queue: Semaphore::new(QUEUE),
+            working: Semaphore::new(AT_ONCE),
+        }
+    }
 }
 
 impl Access {
-    /// 同一個帳號一分鐘最多錯 10 次。
-    fn slow_down(&self, name: &str, failed: bool) -> Result<(), ApiError> {
-        let mut all = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+    /// 要算密碼之前先拿號碼；拿著的時候才能算。
+    pub async fn turn(&self) -> Result<[SemaphorePermit<'_>; 2], ApiError> {
+        let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "busy", "現在登入的人太多，請稍後再試");
+        let place = self.queue.try_acquire().map_err(|_full| busy())?;
+        let work = self.working.acquire().await.map_err(|_closed| busy())?;
+        Ok([place, work])
+    }
+
+    /// 同一個帳號一分鐘最多錯 10 次。算之前就先記一次，同時送很多個也躲不掉。
+    fn count(&self, name: &str) -> Result<(), ApiError> {
+        let mut all = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|_, times| times.back().is_some_and(|t| t.elapsed() < MINUTE));
         let times = all.entry(name.to_owned()).or_default();
         times.retain(|t| t.elapsed() < MINUTE);
@@ -86,27 +112,33 @@ impl Access {
                 "試太多次了，請一分鐘後再試",
             ));
         }
-        if failed {
-            times.push_back(Instant::now());
-        }
+        times.push_back(Instant::now());
         Ok(())
+    }
+
+    /// 密碼對了，剛才記的那次不算。
+    fn forgive(&self, name: &str) {
+        let mut all = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(times) = all.get_mut(name) {
+            times.pop_back();
+        }
     }
 
     /// 帳號密碼都對，就回傳要設的 cookie。
     pub fn login(&self, store: &Store, name: &str, password: &str) -> Result<String, ApiError> {
-        self.slow_down(name, false)?;
+        self.count(name)?;
         let found = store.user_password(name)?;
         // 沒有這個帳號也花一樣的時間算，外面分不出來
         let stored = found.as_ref().map_or(NOBODY, |(_, p)| p.as_str());
         let right = matches(password, stored)?;
         let Some((user, _)) = found.filter(|_| right) else {
-            self.slow_down(name, true)?;
             return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "wrong_password",
                 "帳號或密碼不對",
             ));
         };
+        self.forgive(name);
         let token = store.open_session(user.id, now() + KEEP, now())?;
         store.note(&user.name, "登入", "", now())?;
         Ok(format!(
@@ -116,12 +148,12 @@ impl Access {
 
     /// 再確認一次自己的密碼。
     pub fn confirm(&self, store: &Store, user: &User, password: &str) -> Result<(), ApiError> {
-        self.slow_down(&user.name, false)?;
+        self.count(&user.name)?;
         let stored = store.user_password(&user.name)?.map(|(_, p)| p).unwrap_or_default();
         if matches(password, &stored)? {
+            self.forgive(&user.name);
             return Ok(());
         }
-        self.slow_down(&user.name, true)?;
         Err(ApiError::bad("目前的密碼不對"))
     }
 }
@@ -176,8 +208,9 @@ pub async fn identify(
     if known.is_some() || !empty || !loopback {
         return Ok(known);
     }
-    if !is_local(&host) {
-        // 擋掉外部網站把自己的網域指到 127.0.0.1 來偷看
+    // 擋掉外部網站把自己的網域指到 127.0.0.1 來偷看，以及經由這台電腦上的代理轉進來的人
+    let relayed = RELAYED.iter().any(|h| headers.contains_key(*h));
+    if relayed || !is_local(&host) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "local_only",

@@ -138,7 +138,7 @@ export function open(main, params) {
           { class: "panel" },
           el("h3", {}, "看不懂的內容"),
           el("p", { class: "muted" }, "裝置送來但不符合格式的，原樣留著，不會當成警報。"),
-          s.pending.map((p) => el("details", {}, el("summary", {}, `${when(p.received_at)}　${p.reasons.join("、")}`), el("pre", {}, p.raw))),
+          s.pending.map((p) => el("details", {}, el("summary", {}, `${when(p.at)}　${p.reasons.join("、")}`), el("pre", {}, p.raw))),
         ),
     );
   }

@@ -44,8 +44,15 @@ fn shared(a: &Area, b: &Area) -> f64 {
     w.max(0.0) * h.max(0.0)
 }
 
+/// 貼在畫面邊上的點往內挪這麼多，區域畫到邊就算在裡面
+const EDGE: f64 = 0.0005;
+
 /// 點在不在多邊形裡：往右畫一條線，穿過奇數個邊就是在裡面。
 pub fn contains(zone: &[Point], p: Point) -> bool {
+    let p = Point {
+        x: p.x.clamp(EDGE, 1.0 - EDGE),
+        y: p.y.clamp(EDGE, 1.0 - EDGE),
+    };
     let next = zone.iter().cycle().skip(1);
     zone.iter()
         .zip(next)
@@ -55,7 +62,12 @@ pub fn contains(zone: &[Point], p: Point) -> bool {
         == 1
 }
 
-/// 大於 0：p 在 a→b 的右手邊（畫面座標 y 往下）。
+/// p 離 a→b 這條線多遠；大於 0 是在右手邊（畫面座標 y 往下）。
 fn side(a: Point, b: Point, p: Point) -> f64 {
-    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    let long = (b.x - a.x).hypot(b.y - a.y);
+    if long > 0.0 {
+        ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / long
+    } else {
+        0.0
+    }
 }

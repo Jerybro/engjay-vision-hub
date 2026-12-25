@@ -11,6 +11,7 @@ mod schema;
 mod video;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike};
@@ -87,7 +88,8 @@ fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn random_hex<const N: usize>() -> Result<String> {
+/// 猜不到也不會撞到的名字。
+pub fn random_hex<const N: usize>() -> Result<String> {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(Error::Random)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -239,7 +241,11 @@ impl Store {
                 fs::create_dir_all(folder)?;
             }
             let part = path.with_extension(format!("{}.part", random_hex::<4>()?));
-            fs::write(&part, data)?;
+            {
+                let mut file = fs::File::create(&part)?;
+                file.write_all(data)?;
+                file.sync_all()?; // 回覆「收到了」之後斷電，影像也要在
+            }
             fs::rename(&part, &path)?;
         }
         Ok(name)

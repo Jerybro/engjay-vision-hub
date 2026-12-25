@@ -103,6 +103,7 @@ fn run(
         .args(words)
         .arg(&work)
         .arg(&result)
+        .env("PYTHONUTF8", "1") // 中文 Windows 的 Python 預設不是 UTF-8
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -111,8 +112,10 @@ fn run(
     let follow = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         for line in pipe
             .into_iter()
-            .flat_map(|p| BufReader::new(p).lines().map_while(Result::ok))
+            .flat_map(|p| BufReader::new(p).split(b'\n').map_while(Result::ok))
         {
+            // 程式可能用別種編碼印中文；看不懂的字變成問號就好，不能因此停下來
+            let line = String::from_utf8_lossy(&line).trim_end().to_owned();
             let mut state = lock(state);
             state.log.push(line);
             let extra = state.log.len().saturating_sub(LINES);

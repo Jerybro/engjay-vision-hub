@@ -28,9 +28,11 @@ pub async fn state(State(app): Shared, Who(user): Who) -> Reply {
         .run(move |s| {
             let (waiting, failed) = s.verify_counts()?;
             // 看不懂的原始內容可能來自別的地點，只給看得到全部的人
-            let pending = if user.everywhere() { s.pending(50)? } else { Vec::new() };
+            let all = user.everywhere();
+            let pending = if all { s.pending(50)? } else { Vec::new() };
+            let devices = if all { s.devices()? } else { Vec::new() };
             Ok::<_, store::Error>(Json(json!({
-                "devices": s.devices()?, "pending": pending, "eyes": eyes, "problems": problems, "machine": machine,
+                "devices": devices, "pending": pending, "eyes": eyes, "problems": problems, "machine": machine,
                 "ai": {"model": model, "meaning": meaning, "problem": problem, "waiting": waiting, "failed": failed},
             })))
         })

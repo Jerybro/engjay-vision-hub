@@ -23,6 +23,8 @@ export function number(name, value, { hint, min = 0, max, step = 1, unit } = {})
 
 /** options：[[值, 文字], …]，值原樣傳回，不會變成字串。 */
 export function choose(name, options, value, { hint, onchange } = {}) {
+  // 清單還沒載入，或原本選的已經不在：留著原值，不能默默換成第一項
+  if (value != null && !options.some(([v]) => v === value)) options = [...options, [value, "原本的設定（清單裡找不到）"]];
   const input = el(
     "select",
     {},

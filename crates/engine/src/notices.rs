@@ -1,6 +1,7 @@
 //! 決定每筆警報要通知誰，然後送出去。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Timelike};
 use model::{Camera, Channel, Event, Verdict, kinds};
@@ -8,7 +9,14 @@ use notify::Message;
 use serde_json::json;
 use store::Saved;
 
-use crate::{Engine, now};
+use crate::{Engine, lock, now};
+
+/// 正在送的通知，和各自最近的問題。
+#[derive(Default)]
+pub struct Sending {
+    busy: HashSet<i64>,
+    trouble: BTreeMap<i64, String>,
+}
 
 /// 等 AI 複核最多等這麼久，等不到就照送，不讓模型壞掉變成沒人知道
 const AI_WAIT: i64 = 120;
@@ -74,8 +82,40 @@ impl Engine {
                 .map(|(id, _)| *id)
                 .collect()
         })?;
-        let mut trouble = None;
-        for notice in self.store.waiting_notices()? {
+        for id in self.store.waiting_channels()? {
+            let Some(channel) = channels.get(&id).map(|c| c.body.clone()).filter(|c| c.active) else {
+                for notice in self.store.waiting_notices(id)? {
+                    self.store.close_notice(notice.id, "skipped", "通知已停用或刪除")?;
+                }
+                continue;
+            };
+            // 每個通知各送各的，一個沒回應不會拖到別的；上一輪還沒送完就等它
+            if let Some(engine) = self.itself()
+                && lock(&self.sending).busy.insert(id)
+            {
+                std::thread::spawn(move || {
+                    let done = engine.send_to(id, &channel);
+                    let mut sending = lock(&engine.sending);
+                    sending.busy.remove(&id);
+                    match done.unwrap_or_else(|e| Some(e.to_string())) {
+                        Some(problem) => sending.trouble.insert(id, problem),
+                        None => sending.trouble.remove(&id),
+                    };
+                });
+            }
+        }
+        let trouble = {
+            let mut sending = lock(&self.sending);
+            sending.trouble.retain(|id, _| channels.contains_key(id));
+            sending.trouble.values().cloned().collect::<Vec<_>>().join("；")
+        };
+        self.report("送通知", (!trouble.is_empty()).then_some(trouble));
+        Ok(())
+    }
+
+    /// 送一個通知排著的東西。回傳要給人看的問題。
+    fn send_to(&self, id: i64, channel: &Channel) -> store::Result<Option<String>> {
+        for notice in self.store.waiting_notices(id)? {
             if self.stopping() {
                 break;
             }
@@ -83,10 +123,6 @@ impl Engine {
             if notice.tries > 0 && now() - notice.at < 10 << notice.tries {
                 continue;
             }
-            let Some(channel) = channels.get(&notice.channel).map(|c| &c.body).filter(|c| c.active) else {
-                self.store.close_notice(notice.id, "skipped", "通知已停用或刪除")?;
-                continue;
-            };
             let event = self.store.event(notice.event)?;
             if channel.route.after_ai && event.image.is_some() {
                 match event.verdict {
@@ -99,7 +135,7 @@ impl Engine {
                 }
             }
             let quiet_since = event.happened_at - i64::from(channel.quiet);
-            if channel.quiet > 0 && self.store.told_since(notice.channel, &event, quiet_since)? {
+            if channel.quiet > 0 && self.store.told_since(id, &event, quiet_since)? {
                 self.store.close_notice(notice.id, "skipped", "剛通知過同樣的事")?;
                 continue;
             }
@@ -112,12 +148,20 @@ impl Engine {
                 Ok(()) => self.store.close_notice(notice.id, "sent", "")?,
                 Err(e) => {
                     self.store.retry_notice(notice.id, &e.to_string())?;
-                    trouble = Some(format!("「{}」送不出去：{e}", channel.name));
+                    // 這次連不上，後面的多半也一樣；下一輪再送
+                    return Ok(Some(format!("「{}」送不出去：{e}", channel.name)));
                 }
             }
         }
-        self.report("送通知", trouble);
-        Ok(())
+        Ok(None)
+    }
+
+    /// 關閉時讓正在送的那幾則送完，才不會重開後又送一次；最多等五秒。
+    pub(crate) fn finish_sending(&self) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !lock(&self.sending).busy.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 

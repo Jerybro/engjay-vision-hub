@@ -19,7 +19,6 @@ use super::{Reply, Shared, Who, allowed, cameras, picture};
 use crate::error::ApiError;
 use crate::{App, now};
 
-const MAX_UPLOAD: usize = 24 * 1024 * 1024;
 const UPLOAD_TIME: Duration = Duration::from_secs(60);
 const PAGE: usize = 50;
 
@@ -104,10 +103,8 @@ pub async fn ingest_test(State(app): Shared, Path(token): Path<String>) -> Reply
 
 pub async fn ingest(State(app): Shared, Path(token): Path<String>, body: Body) -> Reply {
     let id = device(&app, token).await?; // 先認接收碼，才肯收大檔
-    let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "busy", "正在關閉，請稍後再送");
-    let _place = app.receiving.acquire().await.map_err(|_closed| busy())?;
-    let upload = tokio::time::timeout(UPLOAD_TIME, axum::body::to_bytes(body, MAX_UPLOAD)).await;
-    let Ok(Ok(bytes)) = upload else {
+    let upload = tokio::time::timeout(UPLOAD_TIME, app.receiving.take(id, body)).await;
+    let Ok(Some((bytes, _held))) = upload else {
         return Err(ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_big",
@@ -130,7 +127,7 @@ pub async fn pulse(State(app): Shared, Who(user): Who) -> Reply {
                 cameras: allowed(s, &user)?,
                 ..Filter::default()
             };
-            let latest = s.events(&mine, 1, None)?.pop().map(|e| show(e, Vec::new()));
+            let latest = s.newest(&mine)?.map(|e| show(e, Vec::new()));
             let mut by_camera: BTreeMap<i64, i64> = s.open_by_camera()?.into_iter().collect();
             by_camera.retain(|c, _| mine.cameras.as_ref().is_none_or(|all| all.contains(c)));
             let open = Filter {
@@ -300,8 +297,11 @@ pub async fn handle_many(State(app): Shared, Who(user): Who, body: Result<Json<M
     app.gate
         .run(move |s| {
             let (mut done, mut skipped) = (0, 0);
+            // 有一筆看不到就整批不動，不會做到一半
+            for id in &asked.ids {
+                visible(s, &user, *id)?;
+            }
             for id in asked.ids {
-                visible(s, &user, id)?;
                 match s.handle(id, Status::Open, asked.status, &user.name, "整批處理", now()) {
                     Ok(()) => done += 1,
                     Err(store::Error::Changed) => skipped += 1,

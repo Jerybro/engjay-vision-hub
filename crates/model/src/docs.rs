@@ -100,8 +100,11 @@ const fn five() -> u32 {
     5
 }
 
+/// 錄影沒有另外設定時留幾天
+pub const KEEP_DAYS: u32 = 7;
+
 const fn week() -> u32 {
-    7
+    KEEP_DAYS
 }
 
 /// 影像來源只收這幾種，其他協定（例如讀本機檔案）一律不給 ffmpeg。
@@ -128,18 +131,6 @@ impl Doc for Camera {
     }
     fn name(&self) -> &str {
         &self.name
-    }
-}
-
-/// 位址裡的帳號密碼換成星號；給畫面看的一律用這個。
-pub fn hide_password(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
-    };
-    let end = rest.find('/').unwrap_or(rest.len());
-    match rest.get(..end).and_then(|host| host.rfind('@')) {
-        Some(at) => format!("{scheme}://***{}", rest.get(at..).unwrap_or_default()),
-        None => url.to_owned(),
     }
 }
 
@@ -293,6 +284,9 @@ impl Doc for Order {
 #[serde(deny_unknown_fields)]
 pub struct Dataset {
     pub name: String,
+    /// 屬於哪個地點；沒選就只有看得到全部地點的人能用
+    #[serde(default)]
+    pub site: Option<i64>,
     pub classes: Vec<String>,
 }
 
@@ -368,20 +362,5 @@ impl Doc for Clip {
     }
     fn name(&self) -> &str {
         ""
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hide_password;
-
-    #[test]
-    fn passwords_never_reach_the_screen() {
-        assert_eq!(
-            hide_password("rtsp://a:p@ss@10.0.0.1:554/s?x=@1"),
-            "rtsp://***@10.0.0.1:554/s?x=@1"
-        );
-        assert_eq!(hide_password("rtsp://10.0.0.1/s"), "rtsp://10.0.0.1/s");
-        assert_eq!(hide_password("video:abc"), "video:abc");
     }
 }

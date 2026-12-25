@@ -72,9 +72,16 @@ impl Worker {
     }
 }
 
+/// 模型一直回不了的先放一邊，讓別的先做；放滿或沒別的了就再試一次。
+#[derive(Default)]
+pub struct Later(Vec<i64>);
+
+const LATER: usize = 20;
+
 fn run(store: &Store, brain: &Brain, stopped: &Receiver<()>, problem: &Mutex<String>) {
+    let mut later = Later::default();
     loop {
-        let (worked, note) = match step(store, brain) {
+        let (worked, note) = match step(store, brain, &mut later) {
             Ok(worked) => worked,
             Err(error) => (false, error.to_string()), // 資料庫暫時被占用：記下來，等一下再試
         };
@@ -87,8 +94,12 @@ fn run(store: &Store, brain: &Brain, stopped: &Receiver<()>, problem: &Mutex<Str
 }
 
 /// 做一筆。回傳（有沒有做成, 要給人看的問題）。連不上時不把警報標成失敗，留著等。
-pub fn step(store: &Store, brain: &Brain) -> store::Result<(bool, String)> {
-    let Some(event) = store.next_unverified()? else {
+pub fn step(store: &Store, brain: &Brain, later: &mut Later) -> store::Result<(bool, String)> {
+    if later.0.len() >= LATER {
+        later.0.clear();
+    }
+    let Some(event) = store.next_unverified(&later.0)? else {
+        later.0.clear();
         return Ok((false, String::new()));
     };
     let asked = match store.image_path(event.id) {
@@ -98,7 +109,10 @@ pub fn step(store: &Store, brain: &Brain) -> store::Result<(bool, String)> {
     };
     let (opinion, problem) = match asked {
         Ok(opinion) => (opinion, String::new()),
-        Err(error @ Error::Brain(brain::Error::Offline(_))) => return Ok((false, error.to_string())),
+        Err(error @ Error::Brain(brain::Error::Offline(_))) => {
+            later.0.push(event.id);
+            return Ok((false, error.to_string()));
+        }
         Err(error) => {
             let text = error.to_string();
             (

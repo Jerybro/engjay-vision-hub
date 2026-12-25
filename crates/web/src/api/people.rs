@@ -23,6 +23,7 @@ pub struct Login {
 
 pub async fn login(State(app): Shared, body: Result<Json<Login>, JsonRejection>) -> Reply<Response> {
     let Json(Login { name, password }) = body?;
+    let _turn = app.access.turn().await?;
     let same = std::sync::Arc::clone(&app);
     let cookie = app
         .gate
@@ -61,6 +62,7 @@ pub async fn my_password(State(app): Shared, Who(user): Who, body: Result<Json<N
     if user.id <= 0 {
         return Err(ApiError::bad("目前不是用帳號登入，沒有密碼可以改"));
     }
+    let _turn = app.access.turn().await?;
     let same = std::sync::Arc::clone(&app);
     app.gate
         .run(move |s| {

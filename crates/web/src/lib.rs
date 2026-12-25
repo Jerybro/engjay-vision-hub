@@ -5,6 +5,7 @@ mod api;
 mod error;
 mod gate;
 mod pages;
+mod receiving;
 mod settings;
 
 use std::sync::Arc;
@@ -19,16 +20,14 @@ use dataset::Trainer;
 use engine::{Engine, Options};
 use model::{Role, User};
 use store::Store;
-use tokio::sync::Semaphore;
 use verify::Worker;
 
 use access::Access;
 use error::ApiError;
 use gate::Gate;
+use receiving::Receiving;
 pub use settings::{Settings, SettingsError};
 
-/// 同時收幾份上報；每份最多 24 MB，免得小主機的記憶體被塞滿
-const RECEIVING: usize = 4;
 const SECURITY_HEADERS: [(HeaderName, &str); 4] = [
     (
         header::CONTENT_SECURITY_POLICY,
@@ -57,7 +56,7 @@ pub struct App {
     brain: Option<Arc<Brain>>,
     worker: Option<Worker>,
     trainer: Trainer,
-    receiving: Semaphore,
+    receiving: Receiving,
 }
 
 pub(crate) fn now() -> i64 {
@@ -94,7 +93,7 @@ impl App {
             settings,
             brain,
             worker,
-            receiving: Semaphore::new(RECEIVING),
+            receiving: Receiving::default(),
         }))
     }
 

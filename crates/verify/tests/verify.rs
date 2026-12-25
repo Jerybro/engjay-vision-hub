@@ -8,7 +8,7 @@ use chrono_tz::Asia::Taipei;
 use model::{Draft, Status, Verdict};
 use serde_json::{Value, json};
 use store::Store;
-use verify::{read_answer, step};
+use verify::{Later, read_answer, step};
 
 fn open() -> (tempfile::TempDir, Store) {
     let folder = tempfile::tempdir().unwrap();
@@ -83,7 +83,7 @@ fn a_real_round_trip_saves_the_opinion_but_not_the_status() {
         says(r#"<think>想</think>{"answer":"no","reason":"是燈光反射","caption":"鍋爐旁有反光"}"#),
     );
     assert_eq!(
-        step(&store, &talk(&url, "看圖模型", "secret")).unwrap(),
+        step(&store, &talk(&url, "看圖模型", "secret"), &mut Later::default()).unwrap(),
         (true, String::new())
     );
     let (head, sent) = seen.join().unwrap();
@@ -111,11 +111,11 @@ fn a_real_round_trip_saves_the_opinion_but_not_the_status() {
 fn offline_waits_but_refusal_is_recorded() {
     let (_f, store) = open();
     let (busy, _t) = server("503 Busy", String::new());
-    let (worked, problem) = step(&store, &talk(&busy, "m", "")).unwrap();
+    let (worked, problem) = step(&store, &talk(&busy, "m", ""), &mut Later::default()).unwrap();
     assert!(!worked && !problem.is_empty());
     assert_eq!(store.event(1).unwrap().verdict, Verdict::None);
     let (refused, _t) = server("401 No", String::new());
-    assert!(step(&store, &talk(&refused, "m", "")).unwrap().0);
+    assert!(step(&store, &talk(&refused, "m", ""), &mut Later::default()).unwrap().0);
     assert_eq!(store.event(1).unwrap().verdict, Verdict::Failed);
 }
 
@@ -141,6 +141,10 @@ fn only_the_agreed_format_counts() {
 fn missing_file_is_a_failure_not_a_loop() {
     let (folder, store) = open();
     std::fs::remove_dir_all(folder.path().join("images")).unwrap();
-    assert!(step(&store, &talk("http://127.0.0.1:9", "m", "")).unwrap().0);
+    assert!(
+        step(&store, &talk("http://127.0.0.1:9", "m", ""), &mut Later::default())
+            .unwrap()
+            .0
+    );
     assert_eq!(store.event(1).unwrap().verdict, Verdict::Failed);
 }

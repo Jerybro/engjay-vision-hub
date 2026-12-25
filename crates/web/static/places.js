@@ -97,7 +97,7 @@ function cameraForm(doc, devices, videos, done) {
         options.hidden = kind === "none";
       }
       const fps = forms.number("每秒張數", b.fps ?? 5, { min: 1, max: 15, hint: "即時畫面和偵測用；越高越吃電腦" });
-      const record = forms.toggle("錄影", b.record ?? false, { hint: "用攝影機原本的畫質，不重新壓縮" });
+      const record = forms.toggle("錄影", b.record ?? false, { hint: "RTSP 攝影機直接存原本的畫質；其他來源會重新壓縮" });
       const keep = forms.number("錄影保留", b.keep_days ?? 7, { min: 1, max: 365, unit: "天" });
       const describe = forms.number("描述畫面的間隔", b.describe ?? 0, {
         max: 86_400,

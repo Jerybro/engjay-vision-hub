@@ -203,6 +203,7 @@ fn work(store: &Store, cameras: &[i64], now: i64) -> Result<(), Failure> {
     }
     store.add_doc(
         &Dataset {
+            site: None,
             name: "安全帽".into(),
             classes: vec!["helmet".into(), "head".into(), "person".into()],
         },
@@ -244,6 +245,8 @@ pub fn fill(store: &Store, now: i64) -> Result<(), Failure> {
         .find(|d| d.name == "示範裝置")
         .map(|d| d.id)
         .ok_or("示範裝置沒有建立")?;
+    let unknown = r#"{"示範":"少了必要欄位的上報"}"#;
+    store.save_pending(device, &["沒有警報類型".to_owned()], unknown, now - 1800)?;
     let cameras = places(store, device, now)?;
     work(store, &cameras, now)?;
     let mut dice = Dice(20_261_225);

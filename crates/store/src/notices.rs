@@ -66,10 +66,19 @@ impl Store {
         Ok(waiting.len())
     }
 
-    pub fn waiting_notices(&self) -> Result<Vec<Notice>> {
+    /// 哪些通知還有東西等著送。
+    pub fn waiting_channels(&self) -> Result<Vec<i64>> {
         self.pool.read(|db| {
-            let mut query = db.prepare_cached(&format!("{COLUMNS} WHERE state='waiting' ORDER BY id LIMIT 200"))?;
-            Ok(query.query_map([], notice)?.collect::<rusqlite::Result<_>>()?)
+            let mut query = db.prepare_cached("SELECT DISTINCT channel FROM notices WHERE state='waiting'")?;
+            Ok(query.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn waiting_notices(&self, channel: i64) -> Result<Vec<Notice>> {
+        self.pool.read(|db| {
+            let sql = format!("{COLUMNS} WHERE state='waiting' AND channel=? ORDER BY id LIMIT 200");
+            let mut query = db.prepare_cached(&sql)?;
+            Ok(query.query_map([channel], notice)?.collect::<rusqlite::Result<_>>()?)
         })
     }
 

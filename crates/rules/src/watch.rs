@@ -2,12 +2,14 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use model::{Area, Check, Compare, Direction, Objects};
+use model::{Area, Check, Compare, Direction, Objects, Point};
 
-use crate::{Track, center, contains, side};
+use crate::{Track, center, contains, side, track::LOST};
 
 /// 畫面中斷超過這麼久，前後就不能連起來算
-const GAP: i64 = 5000;
+const GAP: i64 = LOST;
+/// 離線不到畫面的 1% 還看不出在哪一邊；框本來就會抖
+const NEAR: f64 = 0.01;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fired {
@@ -28,6 +30,8 @@ pub struct Watch {
     window: VecDeque<(i64, bool)>,
     /// 每個目標從什麼時候待在區域裡、最後一次在是什麼時候
     inside: HashMap<u64, (i64, i64)>,
+    /// 每個目標上一次確定在線的哪一邊時，腳的位置和時間
+    sides: HashMap<u64, (Point, i64)>,
     crossed: u32,
     last_frame: Option<i64>,
     last_fired: Option<i64>,
@@ -40,6 +44,7 @@ impl Watch {
             cooldown: i64::from(cooldown_seconds) * 1000,
             window: VecDeque::new(),
             inside: HashMap::new(),
+            sides: HashMap::new(),
             crossed: 0,
             last_frame: None,
             last_fired: None,
@@ -63,6 +68,7 @@ impl Watch {
         if self.last_frame.is_some_and(|last| at - last > GAP) {
             self.window.clear();
             self.inside.clear();
+            self.sides.clear();
         }
         self.last_frame = Some(at);
         let wanted: Vec<&Track> = tracks.iter().filter(|t| self.wanted(t)).collect();
@@ -94,7 +100,7 @@ impl Watch {
                     .iter()
                     .filter(|t| other.contains(&t.label) && t.score >= self.rule.confidence)
                     .collect();
-                let has = |t: &Track| things.iter().any(|o| contains_box(&t.area, &o.area));
+                let has = |t: &Track| things.iter().any(|o| together(&t.area, &o.area));
                 let hits: Vec<&Track> = here.into_iter().filter(|t| has(t) == *present).collect();
                 let note = format!(
                     "{} 個目標{}{}",
@@ -112,13 +118,20 @@ impl Watch {
             } => {
                 let mut hits = Vec::new();
                 for t in &wanted {
-                    let Some(before) = t.before else { continue };
                     let now = t.foot();
-                    let (old, new) = (side(*from, *to, before), side(*from, *to, now));
+                    let new = side(*from, *to, now);
+                    // 踩在線上算還沒過，走開了才算；只跟自己上次確定的位置比，中間漏看幾張也不會少算
+                    if new.abs() < NEAR {
+                        self.sides.entry(t.id).and_modify(|(_, seen)| *seen = at);
+                        continue;
+                    }
+                    let Some((before, _)) = self.sides.insert(t.id, (now, at)) else {
+                        continue;
+                    };
+                    let old = side(*from, *to, before);
                     let straddles = side(before, now, *from) * side(before, now, *to) < 0.0;
-                    // 剛好踩在線上算還沒過，下一張再算，才不會同一次算兩遍
-                    let rightward = old <= 0.0 && new > 0.0;
-                    if !straddles || !(rightward || (old > 0.0 && new <= 0.0)) {
+                    let rightward = new > 0.0;
+                    if !straddles || (old > 0.0) == rightward {
                         continue;
                     }
                     if rightward {
@@ -133,6 +146,7 @@ impl Watch {
                         hits.push(*t);
                     }
                 }
+                self.sides.retain(|_, (_, seen)| at - *seen <= GAP);
                 self.crossed += hits.len() as u32;
                 let reached = *every > 0 && self.crossed >= *every;
                 let note = format!("累積 {} 個走過線", self.crossed);
@@ -182,8 +196,8 @@ impl Watch {
     }
 }
 
-/// small 有一半以上在 big 裡面。
-fn contains_box(big: &Area, small: &Area) -> bool {
-    let size = small.w * small.h;
-    size > 0.0 && crate::shared(big, small) / size >= 0.5
+/// 比較小的那個有一半以上在另一個裡面：人戴著安全帽，或人在貨車旁邊。
+fn together(a: &Area, b: &Area) -> bool {
+    let small = (a.w * a.h).min(b.w * b.h);
+    small > 0.0 && crate::shared(a, b) / small >= 0.5
 }
