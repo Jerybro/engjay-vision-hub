@@ -26,7 +26,7 @@
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: 10px;
-  background: #0b130f;
+  background: #0a1020;
 }
 .tile[role],
 .at-home .tile {
@@ -51,7 +51,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: #a9bfb3;
+  color: #a9b9d3;
 }
 .tile-name {
   position: absolute;
@@ -60,16 +60,16 @@
   padding: 1px 10px;
   border-radius: 7px;
   color: #fff;
-  background: rgba(4, 16, 10, 0.68);
+  background: rgba(4, 10, 24, 0.68);
   font-size: 13.5px;
   pointer-events: none;
 }
 .tile-name .dot {
   margin-right: 7px;
-  background: #8b9a92;
+  background: #8b97ab;
 }
 .tile.up .dot {
-  background: #37d17c;
+  background: #4da3ff;
 }
 .tile.alarm {
   outline: 3px solid #ef4444;
@@ -141,12 +141,12 @@ a.plain {
   vector-effect: non-scaling-stroke;
 }
 .shapes .zone {
-  fill: rgba(47, 201, 110, 0.2);
-  stroke: #35d07f;
+  fill: rgba(77, 163, 255, 0.24);
+  stroke: #4da3ff;
 }
 .shapes .ignore {
   fill: rgba(20, 20, 20, 0.55);
-  stroke: #cbd5cf;
+  stroke: #cbd3e0;
   stroke-dasharray: 6 5;
 }
 .shapes .draft {
@@ -162,7 +162,7 @@ a.plain {
   width: 14px;
   height: 14px;
   margin: -7px;
-  border: 2px solid #0b130f;
+  border: 2px solid #0a1020;
   border-radius: 7px;
   background: #fff;
   cursor: grab;
@@ -375,13 +375,13 @@ main.events {
   width: calc(100% + 20px);
   margin: 0 -10px 6px;
   aspect-ratio: 16 / 9;
-  background: #0b130f;
+  background: #0a1020;
   object-fit: cover;
 }
 .no-thumb {
   display: grid;
   place-items: center;
-  color: #a9bfb3;
+  color: #a9b9d3;
 }
 .grid .row time {
   grid-column: 2;
@@ -410,7 +410,7 @@ main.events {
   max-width: 100%;
   overflow: hidden;
   border-radius: 10px;
-  background: #0b130f;
+  background: #0a1020;
 }
 .picture img {
   display: block;
@@ -562,10 +562,10 @@ main.events {
   width: 12px;
   height: 12px;
   border-radius: 6px;
-  background: #22a559;
+  background: #046afb;
 }
 .pin.off i {
-  background: #8b9a92;
+  background: #8b97ab;
 }
 .pin.alarm i {
   background: #dc3545;

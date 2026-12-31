@@ -238,7 +238,7 @@ dialog.wide {
   width: min(1180px, 96vw);
 }
 dialog::backdrop {
-  background: rgba(6, 20, 12, 0.5);
+  background: rgba(6, 14, 32, 0.5);
 }
 dialog > header,
 dialog > footer {
@@ -497,7 +497,7 @@ code.secret {
   background: var(--heat-5);
 }
 [data-theme="dark"] :is(.h4, .h5) {
-  color: #04140a;
+  color: #04101f;
 }
 .meter {
   display: grid;

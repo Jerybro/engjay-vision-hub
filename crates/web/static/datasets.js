@@ -12,7 +12,7 @@ const STATES = [
 ];
 const stateName = (code) => STATES.find(([c]) => c === code)?.[1] ?? code;
 // 依類別順序固定配色；超過就共用最後一個灰色，框上本來就有寫名稱
-const COLORS = ["#1f9d55", "#2563eb", "#d97706", "#c026d3", "#0891b2", "#dc2626", "#64748b"];
+const COLORS = ["#7c3aed", "#2563eb", "#d97706", "#c026d3", "#0891b2", "#dc2626", "#64748b"];
 
 const setForm = (doc, done) =>
   forms.editor({
