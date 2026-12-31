@@ -2,6 +2,8 @@
 //!
 //! 代碼是裝置送來的演算法代碼；沒登記的代碼照原樣顯示，不會擋掉。
 
+use crate::Severity;
+
 pub struct Kind {
     pub code: &'static str,
     pub name: &'static str,
@@ -19,6 +21,23 @@ const fn kind(code: &'static str, name: &'static str, words: &'static [&'static 
         question,
     }
 }
+
+/// 系統自己發的：攝影機沒有畫面
+pub const CAMERA_OFFLINE: &str = "CameraOffline";
+
+/// 系統自己發的：攝影機畫面看不清楚
+pub const CAMERA_UNCLEAR: &str = "CameraUnclear";
+
+/// 一收到就當緊急的類型
+const URGENT: [&str; 7] = [
+    "FireDetection",
+    "FumesAlarmBegin",
+    "FallOverAlarm",
+    "FallDetectionAlarm",
+    "FightDetectionAlarm",
+    "GasLeakDetection",
+    CAMERA_OFFLINE,
+];
 
 #[rustfmt::skip]
 pub const KINDS: &[Kind] = &[
@@ -56,6 +75,8 @@ pub const KINDS: &[Kind] = &[
     kind("ForkliftDetection", "堆高機", &["叉車"], "畫面中是否有堆高機"),
     kind("ForkliftOverspeedDetection", "堆高機超速", &["叉車超速"], "畫面中是否有堆高機在行駛"),
     kind("MovementDetection", "老鼠", &["鼠患"], "畫面中是否有老鼠"),
+    kind(CAMERA_OFFLINE, "攝影機斷線", &["斷線", "離線", "沒畫面"], "畫面是否中斷"),
+    kind(CAMERA_UNCLEAR, "攝影機畫面不清楚", &["模糊", "太暗", "鏡頭髒", "被擋住"], "畫面是否太暗、模糊或被擋住"),
     kind("DogDetection", "犬隻", &["狗"], "畫面中是否有狗"),
 ];
 
@@ -65,6 +86,14 @@ pub fn find(code: &str) -> Option<&'static Kind> {
 
 pub fn name(code: &str) -> &str {
     find(code).map_or(code, |k| k.name)
+}
+
+pub fn severity(code: &str) -> Severity {
+    if URGENT.contains(&code) {
+        Severity::High
+    } else {
+        Severity::Medium
+    }
 }
 
 pub fn question(code: &str) -> String {

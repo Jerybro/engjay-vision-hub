@@ -9,12 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+brain.workspace = true
 model.workspace = true
 store.workspace = true
-base64.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-ureq.workspace = true
 
 [dev-dependencies]
 chrono-tz.workspace = true

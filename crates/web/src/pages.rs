@@ -4,39 +4,15 @@ use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-const FILES: [(&str, &str, &str); 7] = [
-    ("app.css", "text/css; charset=utf-8", include_str!("../static/app.css")),
-    (
-        "app.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/app.js"),
-    ),
-    (
-        "base.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/base.js"),
-    ),
-    (
-        "events.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/events.js"),
-    ),
-    (
-        "report.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/report.js"),
-    ),
-    (
-        "system.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/system.js"),
-    ),
-    (
-        "login.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../static/login.js"),
-    ),
-];
+macro_rules! files {
+    ($($name:literal)+) => { [$(($name, include_str!(concat!("../static/", $name)))),+] };
+}
+
+const FILES: [(&str, &str); 28] = files!(
+    "app.css" "controls.css" "watch.css" "manage.css" "narrow.css" "app.js" "base.js" "forms.js" "charts.js" "live.js" "shapes.js" "login.js"
+    "home.js" "wall.js" "events.js" "playback.js" "find.js" "map.js" "tasks.js" "task_form.js" "templates.js" "orders.js"
+    "report.js" "datasets.js" "models.js" "notices.js" "places.js" "admin.js"
+);
 
 pub async fn home() -> Html<&'static str> {
     Html(include_str!("../static/index.html"))
@@ -47,10 +23,15 @@ pub async fn login() -> Html<&'static str> {
 }
 
 pub async fn file(Path(name): Path<String>) -> Response {
-    match FILES.iter().find(|(n, _, _)| *n == name) {
+    let kind = if name.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else {
+        "text/javascript; charset=utf-8"
+    };
+    match FILES.iter().find(|(n, _)| *n == name) {
         // no-cache：每次都問一下新舊，更新程式後不會看到舊畫面
-        Some((_, kind, text)) => (
-            [(header::CONTENT_TYPE, *kind), (header::CACHE_CONTROL, "no-cache")],
+        Some((_, text)) => (
+            [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-cache")],
             *text,
         )
             .into_response(),

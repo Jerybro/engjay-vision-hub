@@ -7,19 +7,10 @@ use chrono_tz::Tz;
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum SettingsError {
-    #[error("要讓其他電腦連進來，必須先設 HUB_PASSWORD（至少 8 個字）")]
-    NeedPassword,
     #[error("HUB_VLM_URL 和 HUB_VLM_MODEL 要一起設")]
     HalfVlm,
     #[error("{0} 的值「{1}」不對")]
     Bad(&'static str, String),
-}
-
-#[derive(Clone)]
-pub struct VlmSettings {
-    pub url: String,
-    pub model: String,
-    pub key: String,
 }
 
 #[derive(Clone)]
@@ -28,7 +19,11 @@ pub struct Settings {
     address: SocketAddr,
     password: String,
     zone: Tz,
-    vlm: Option<VlmSettings>,
+    brain: Option<brain::Settings>,
+    ffmpeg: PathBuf,
+    onnx_runtime: Option<PathBuf>,
+    trainer: Vec<String>,
+    public_url: String,
 }
 
 impl Settings {
@@ -46,14 +41,12 @@ impl Settings {
             v.parse().map_err(|_unreadable| bad("HUB_TIMEZONE")(v))
         })?;
         let password = text("HUB_PASSWORD");
-        if !host.is_loopback() && password.chars().count() < 8 {
-            return Err(SettingsError::NeedPassword);
-        }
-        let vlm = match (get("HUB_VLM_URL"), get("HUB_VLM_MODEL")) {
-            (Some(url), Some(model)) => Some(VlmSettings {
+        let brain = match (get("HUB_VLM_URL"), get("HUB_VLM_MODEL")) {
+            (Some(url), Some(model)) => Some(brain::Settings {
                 url,
                 model,
                 key: text("HUB_VLM_KEY"),
+                embed_model: get("HUB_EMBED_MODEL"),
             }),
             (None, None) => None,
             _ => return Err(SettingsError::HalfVlm),
@@ -64,7 +57,11 @@ impl Settings {
             address: (host, port).into(),
             password,
             zone,
-            vlm,
+            brain,
+            ffmpeg: get("HUB_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from),
+            onnx_runtime: get("HUB_ONNXRUNTIME").map(PathBuf::from),
+            trainer: text("HUB_TRAINER").split_whitespace().map(str::to_owned).collect(),
+            public_url: text("HUB_PUBLIC_URL"),
         })
     }
 
@@ -89,12 +86,29 @@ impl Settings {
         &self.password
     }
 
-    pub(crate) fn vlm(&self) -> Option<&VlmSettings> {
-        self.vlm.as_ref()
+    pub(crate) fn brain(&self) -> Option<&brain::Settings> {
+        self.brain.as_ref()
     }
 
-    /// 沒設密碼：只服務這台電腦自己。
-    pub(crate) fn local_only(&self) -> bool {
-        self.password.is_empty()
+    pub fn ffmpeg(&self) -> &PathBuf {
+        &self.ffmpeg
+    }
+
+    /// ONNX Runtime 的檔案；沒設就不能偵測物件。
+    pub fn onnx_runtime(&self) -> Option<&PathBuf> {
+        self.onnx_runtime.as_ref()
+    }
+
+    pub(crate) fn trainer(&self) -> &[String] {
+        &self.trainer
+    }
+
+    pub(crate) fn public_url(&self) -> &str {
+        &self.public_url
+    }
+
+    /// 只開給這台電腦自己。
+    pub(crate) fn loopback(&self) -> bool {
+        self.address.ip().is_loopback()
     }
 }

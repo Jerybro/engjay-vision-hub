@@ -1,11 +1,15 @@
 //! 一段時間的統計與匯出。每個比例都帶分母，沒有資料就沒有百分比，不寫 0%。
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::{Cursor, ErrorKind, Write};
+use std::path::Path;
 
 use chrono::NaiveDate;
 use model::{Event, Status, Verdict, kinds};
 use serde::Serialize;
 use store::{Filter, Store};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -13,6 +17,10 @@ pub enum Error {
     Store(#[from] store::Error),
     #[error("匯出失敗：{0}")]
     Csv(#[from] csv::Error),
+    #[error("打包失敗：{0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("讀不到影像：{0}")]
+    Io(#[from] std::io::Error),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -82,8 +90,8 @@ fn median(mut values: Vec<i64>) -> Option<i64> {
     }
 }
 
-/// [first, last] 兩天都算在內。沒有警報的日子也列出來，是 0。
-pub fn summary(store: &Store, first: NaiveDate, last: NaiveDate) -> Result<Summary, Error> {
+/// [first, last] 兩天都算在內；base 是其他條件，例如只看某些攝影機。沒有警報的日子也列出來，是 0。
+pub fn summary(store: &Store, first: NaiveDate, last: NaiveDate, base: &Filter) -> Result<Summary, Error> {
     let mut statuses: HashMap<Status, u32> = HashMap::new();
     let mut by_kind: BTreeMap<String, (u32, u32, u32)> = BTreeMap::new(); // 總數、誤報、有判斷
     let mut by_day: BTreeMap<NaiveDate, u32> = first.iter_days().take_while(|d| *d <= last).map(|d| (d, 0)).collect();
@@ -91,7 +99,7 @@ pub fn summary(store: &Store, first: NaiveDate, last: NaiveDate) -> Result<Summa
     let mut waits = Vec::new();
     let (mut agree, mut compared) = (0, 0);
 
-    store.each_event(&days(store, first, last), None, None, |e| {
+    store.each_event(&days(store, first, last, base), None, None, |e| {
         let (day, hour) = store.day_hour(e.happened_at);
         *statuses.entry(e.status).or_default() += 1;
         *by_day.entry(day).or_default() += 1;
@@ -165,12 +173,12 @@ pub fn summary(store: &Store, first: NaiveDate, last: NaiveDate) -> Result<Summa
     })
 }
 
-fn days(store: &Store, first: NaiveDate, last: NaiveDate) -> Filter {
+fn days(store: &Store, first: NaiveDate, last: NaiveDate, base: &Filter) -> Filter {
     let next = last.succ_opt().unwrap_or(last);
     Filter {
         start: Some(store.midnight(first)),
         end: Some(store.midnight(next)),
-        ..Filter::default()
+        ..base.clone()
     }
 }
 
@@ -183,7 +191,9 @@ fn cell(text: &str) -> String {
     }
 }
 
-pub fn csv(store: &Store, first: NaiveDate, last: NaiveDate) -> Result<Vec<u8>, Error> {
+type Table = csv::Writer<Vec<u8>>;
+
+fn table() -> Result<Table, Error> {
     let mut out = csv::Writer::from_writer("\u{feff}".as_bytes().to_vec()); // 有這個開頭，Excel 才認得是 UTF-8
     out.write_record([
         "編號",
@@ -196,26 +206,57 @@ pub fn csv(store: &Store, first: NaiveDate, last: NaiveDate) -> Result<Vec<u8>, 
         "AI 理由",
         "畫面描述",
     ])?;
+    Ok(out)
+}
+
+fn line(out: &mut Table, store: &Store, e: &Event) -> csv::Result<()> {
+    out.write_record([
+        e.id.to_string(),
+        store.local(e.happened_at).format("%Y-%m-%d %H:%M:%S").to_string(),
+        cell(&e.device),
+        cell(&e.channel_name),
+        cell(kinds::name(&e.kind)),
+        e.status.label().to_owned(),
+        e.verdict.label().to_owned(),
+        cell(&e.verdict_reason),
+        cell(&e.caption),
+    ])
+}
+
+fn finish(out: Table) -> Result<Vec<u8>, Error> {
+    out.into_inner().map_err(|e| csv::Error::from(e.into_error()).into())
+}
+
+pub fn csv(store: &Store, first: NaiveDate, last: NaiveDate, base: &Filter) -> Result<Vec<u8>, Error> {
+    let mut out = table()?;
     let mut broken = None;
-    store.each_event(&days(store, first, last), None, None, |e: Event| {
-        let time = store.local(e.happened_at).format("%Y-%m-%d %H:%M:%S").to_string();
-        let row = [
-            e.id.to_string(),
-            time,
-            cell(&e.device),
-            cell(&e.channel_name),
-            cell(kinds::name(&e.kind)),
-            e.status.label().to_owned(),
-            e.verdict.label().to_owned(),
-            cell(&e.verdict_reason),
-            cell(&e.caption),
-        ];
-        if let Err(error) = out.write_record(row) {
+    store.each_event(&days(store, first, last, base), None, None, |e: Event| {
+        if let Err(error) = line(&mut out, store, &e) {
             broken.get_or_insert(error);
         }
     })?;
-    match broken {
-        Some(error) => Err(error.into()),
-        None => out.into_inner().map_err(|e| csv::Error::from(e.into_error()).into()),
+    broken.map_or_else(|| finish(out), |error| Err(error.into()))
+}
+
+/// 挑好的警報打包：一張表，加上每一筆的影像（檔名是警報編號）。
+pub fn pack(store: &Store, events: &[Event]) -> Result<Vec<u8>, Error> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut out = table()?;
+    for e in events {
+        line(&mut out, store, e)?;
+        let Some(name) = &e.image else { continue };
+        let kind = Path::new(name).extension().and_then(|x| x.to_str()).unwrap_or("jpg");
+        match std::fs::read(store.image_file(name)) {
+            Ok(image) => {
+                zip.start_file(format!("{}.{kind}", e.id), stored)?;
+                zip.write_all(&image)?;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {} // 影像已過期刪除，表裡仍留著這一筆
+            Err(error) => return Err(error.into()),
+        }
     }
+    zip.start_file("警報.csv", stored)?;
+    zip.write_all(&finish(out)?)?;
+    Ok(zip.finish()?.into_inner())
 }

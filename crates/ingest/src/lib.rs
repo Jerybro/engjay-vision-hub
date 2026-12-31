@@ -106,6 +106,9 @@ fn build(payload: &Payload, kind: Reading<String>, at: Reading<String>, now: i64
             let text = Value::Object(payload.clone()).to_string();
             format!("sha256:{:x}", Sha256::digest(text.as_bytes()))
         }),
+        severity: model::kinds::severity(&kind),
+        task: None,
+        detail: String::new(),
         kind,
         channel_name: name.unwrap_or_else(|| format!("通道 {channel_id}")),
         channel_id,

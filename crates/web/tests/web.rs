@@ -1,87 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "測試裡出錯就該停")]
 
+mod common;
+
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Request, StatusCode};
-use serde_json::{Value, json};
+use axum::body::Body;
+use axum::http::StatusCode;
+use common::hub;
+use serde_json::json;
 use store::Store;
-use tower::ServiceExt;
-use web::{App, Settings, SettingsError, router};
-
-struct Hub {
-    _folder: tempfile::TempDir,
-    app: Router,
-    token: String,
-}
-
-fn hub(password: &str) -> Hub {
-    let folder = tempfile::tempdir().unwrap();
-    let env = HashMap::from([("HUB_PASSWORD", password.to_owned())]);
-    let settings = Settings::read(|k| env.get(k).cloned())
-        .unwrap()
-        .with_data(folder.path().into());
-    let store = Store::open(settings.data(), settings.zone()).unwrap();
-    let token = store.add_device("一號機", 0).unwrap();
-    Hub {
-        _folder: folder,
-        app: router(App::new(settings, store).unwrap()),
-        token,
-    }
-}
-
-impl Hub {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: Body,
-    ) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let mut request = Request::builder().method(method).uri(path);
-        if !headers.iter().any(|(k, _)| *k == "host") {
-            request = request.header("host", "localhost:8720");
-        }
-        for (key, value) in headers {
-            request = request.header(*key, *value);
-        }
-        let reply = Arc::new(self.app.clone())
-            .as_ref()
-            .clone()
-            .oneshot(request.body(body).unwrap())
-            .await
-            .unwrap();
-        let (head, body) = reply.into_parts();
-        (
-            head.status,
-            head.headers,
-            to_bytes(body, usize::MAX).await.unwrap().to_vec(),
-        )
-    }
-
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
-        let (status, _, body) = self.call("GET", path, &[], Body::empty()).await;
-        (status, serde_json::from_slice(&body).unwrap_or_default())
-    }
-
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
-        let json = [("content-type", "application/json")];
-        let (status, _, body) = self.call("POST", path, &json, Body::from(body.to_string())).await;
-        (status, serde_json::from_slice(&body).unwrap_or_default())
-    }
-
-    async fn alarm(&self, id: usize) -> (StatusCode, Value) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let body = json!({"alarm_id": id, "algo_model": "FireDetection", "channel_id": 1, "channel_name": "鍋爐區",
-            "capture_time": now, "BigImageData": "/9j/4AAQSkZJRg=="});
-        self.post(&format!("/ingest/{}", self.token), body).await
-    }
-}
+use web::{App, Settings, SettingsError, StartError};
 
 #[tokio::test]
 async fn from_device_to_handled() {
@@ -103,7 +31,7 @@ async fn from_device_to_handled() {
         (status, head["content-type"].to_str().unwrap()),
         (StatusCode::OK, "image/jpeg")
     );
-    let judged = json!({"expected": "open", "status": "false_alarm", "who": "甲"});
+    let judged = json!({"expected": "open", "status": "false_alarm"});
     assert_eq!(
         hub.post("/api/events/1/handle", judged.clone()).await.1["status_name"],
         "誤報"
@@ -153,11 +81,6 @@ async fn bad_input_is_refused_with_a_reason() {
             "{path}"
         );
     }
-    let nameless = json!({"expected": "open", "status": "ignored", "who": "  "});
-    assert_eq!(
-        hub.post("/api/events/1/handle", nameless).await.0,
-        StatusCode::BAD_REQUEST
-    );
     assert_eq!(hub.get("/api/events/99").await.0, StatusCode::NOT_FOUND);
 }
 
@@ -179,58 +102,64 @@ async fn devices_need_the_right_token_and_a_sane_size() {
 #[tokio::test]
 async fn nothing_is_readable_without_login() {
     let hub = hub("password1");
-    for path in [
-        "/api/events",
-        "/api/events/1",
-        "/api/events/1/image",
-        "/api/report?first=2026-12-01&last=2026-12-02",
-        "/api/report.csv?first=2026-12-01&last=2026-12-02",
-        "/api/system",
-    ] {
-        assert_eq!(hub.get(path).await.0, StatusCode::UNAUTHORIZED, "{path}");
+    // 從登記路徑的原始碼抓全部的路徑，新加的也會測到
+    let source = include_str!("../src/api/mod.rs");
+    let paths: Vec<&str> = source
+        .split(".at(\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    assert!(paths.len() > 50, "只找到 {} 條", paths.len());
+    for path in paths.into_iter().filter(|p| *p != "/") {
+        let path = path
+            .replace("{kind}", "cameras")
+            .replace("{id}", "1")
+            .replace("{name}", "a.mp4");
+        for method in ["GET", "POST", "PUT", "DELETE"] {
+            let (status, _, _) = hub.call(method, &path, &[], Body::empty()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
     }
     assert_eq!(hub.call("GET", "/", &[], Body::empty()).await.1["location"], "/login");
     for forged in [
-        "hub_session=9999999999.00",
-        "hub_session=9999999999.",
+        "hub_session=",
         "hub_session=x",
-        "hub_session=9999999999.zz",
+        "hub_session=00",
+        "other=1; hub_session=zz",
     ] {
-        assert_eq!(
-            hub.call("GET", "/api/system", &[("cookie", forged)], Body::empty())
-                .await
-                .0,
-            StatusCode::UNAUTHORIZED
-        );
+        let (status, _) = hub.json("GET", "/api/system", forged, json!(null)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    let json = [("content-type", "application/json")];
+    let body = Body::from(json!({"name": "admin", "password": "password1"}).to_string());
     let (_, head, _) = hub
-        .call("POST", "/login", &json, Body::from(r#"{"password":"password1"}"#))
+        .call("POST", "/login", &[("content-type", "application/json")], body)
         .await;
     let cookie = head["set-cookie"].to_str().unwrap();
     assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
-    let cookie = cookie.split(';').next().unwrap();
+    let admin = hub.login("admin", "password1").await;
+    assert_eq!(admin.get("/api/system").await.0, StatusCode::OK);
+    assert_eq!(admin.post("/api/logout", json!({})).await.0, StatusCode::OK);
     assert_eq!(
-        hub.call("GET", "/api/system", &[("cookie", cookie)], Body::empty())
-            .await
-            .0,
-        StatusCode::OK
+        admin.get("/api/system").await.0,
+        StatusCode::UNAUTHORIZED,
+        "登出後不能再用"
     );
 }
 
 #[tokio::test]
 async fn guessing_passwords_is_slowed_down() {
     let hub = hub("password1");
-    for _ in 0..10 {
-        assert_eq!(
-            hub.post("/login", json!({"password": "guess"})).await.0,
-            StatusCode::UNAUTHORIZED
-        );
+    for name in ["admin", "沒有這個人"] {
+        for _ in 0..10 {
+            let (status, body) = hub.post("/login", json!({"name": name, "password": "guess"})).await;
+            assert_eq!(
+                (status, &body["message"]),
+                (StatusCode::UNAUTHORIZED, &json!("帳號或密碼不對"))
+            );
+        }
+        let (status, _) = hub.post("/login", json!({"name": name, "password": "password1"})).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
-    assert_eq!(
-        hub.post("/login", json!({"password": "password1"})).await.0,
-        StatusCode::TOO_MANY_REQUESTS
-    );
 }
 
 #[tokio::test]
@@ -272,12 +201,6 @@ fn unsafe_settings_cannot_be_built() {
         let env: HashMap<_, _> = pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
         Settings::read(|k| env.get(k).cloned()).err()
     };
-    assert_eq!(read(&[("HUB_HOST", "0.0.0.0")]), Some(SettingsError::NeedPassword));
-    assert_eq!(
-        read(&[("HUB_HOST", "192.168.0.5"), ("HUB_PASSWORD", "short")]),
-        Some(SettingsError::NeedPassword)
-    );
-    assert_eq!(read(&[("HUB_HOST", "0.0.0.0"), ("HUB_PASSWORD", "long enough")]), None);
     assert_eq!(read(&[("HUB_VLM_URL", "http://x")]), Some(SettingsError::HalfVlm));
     assert!(matches!(
         read(&[("HUB_PORT", "abc")]),
@@ -287,4 +210,44 @@ fn unsafe_settings_cannot_be_built() {
         read(&[("HUB_TIMEZONE", "Mars")]),
         Some(SettingsError::Bad("HUB_TIMEZONE", _))
     ));
+}
+
+#[tokio::test]
+async fn opening_to_the_network_needs_an_account() {
+    let start = |password: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let env = HashMap::from([
+            ("HUB_HOST", "0.0.0.0".to_owned()),
+            ("HUB_PASSWORD", password.to_owned()),
+        ]);
+        let settings = Settings::read(|k| env.get(k).cloned())
+            .unwrap()
+            .with_data(folder.path().into());
+        let store = Store::open(settings.data(), settings.zone()).unwrap();
+        App::new(settings, store).err()
+    };
+    assert!(matches!(start(""), Some(StartError::NeedPassword)));
+    assert!(matches!(start("short"), Some(StartError::Account(_))));
+    assert!(start("long enough").is_none());
+}
+
+#[tokio::test]
+async fn picked_alarms_download_with_pictures() {
+    let hub = hub("");
+    hub.alarm(1).await;
+    hub.alarm(2).await;
+    let (status, _, bytes) = hub
+        .call("GET", "/api/events/pack.zip?ids=1,2", &[], Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    assert_eq!(names, ["1.jpg", "2.jpg", "警報.csv"]);
+    let mut table = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("警報.csv").unwrap(), &mut table).unwrap();
+    assert_eq!(table.lines().count(), 3);
+    for nothing in ["", "x"] {
+        let path = format!("/api/events/pack.zip?ids={nothing}");
+        assert_eq!(hub.get(&path).await.0, StatusCode::BAD_REQUEST);
+    }
 }

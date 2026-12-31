@@ -1,4 +1,4 @@
-use model::{Status, Verdict};
+use model::{Severity, Status, Verdict};
 use rusqlite::types::Value;
 
 /// 上一頁最後一筆的（時間, 編號）。
@@ -18,10 +18,17 @@ pub struct Filter {
     pub verdicts: Vec<Verdict>,
     /// 每個詞都要出現
     pub words: Vec<String>,
+    /// 只看這些攝影機；None 不限，空的代表一筆都看不到
+    pub cameras: Option<Vec<i64>>,
+    pub severities: Vec<Severity>,
+    pub task: Option<i64>,
+    /// 編號大於這個、不大於那個
+    pub after_id: Option<i64>,
+    pub until_id: Option<i64>,
 }
 
 const WORD: &str = r"(e.channel_name LIKE ? ESCAPE '\' OR e.caption LIKE ? ESCAPE '\' OR e.verdict_reason LIKE ? ESCAPE '\'
- OR e.kind LIKE ? ESCAPE '\' OR d.name LIKE ? ESCAPE '\' OR EXISTS(SELECT 1 FROM actions a WHERE a.event_id = e.id
+ OR e.kind LIKE ? ESCAPE '\' OR e.detail LIKE ? ESCAPE '\' OR d.name LIKE ? ESCAPE '\' OR EXISTS(SELECT 1 FROM actions a WHERE a.event_id = e.id
  AND (a.note LIKE ? ESCAPE '\' OR a.who LIKE ? ESCAPE '\')))";
 
 impl Filter {
@@ -29,11 +36,21 @@ impl Filter {
     pub(crate) fn sql(&self) -> (String, Vec<Value>) {
         let mut parts = vec!["1=1".to_owned()];
         let mut values: Vec<Value> = Vec::new();
-        for (condition, value) in [("e.happened_at >= ?", self.start), ("e.happened_at < ?", self.end)] {
+        for (condition, value) in [
+            ("e.happened_at >= ?", self.start),
+            ("e.happened_at < ?", self.end),
+            ("e.id > ?", self.after_id),
+            ("e.id <= ?", self.until_id),
+            ("e.task = ?", self.task),
+        ] {
             if let Some(at) = value {
                 parts.push(condition.to_owned());
                 values.push(at.into());
             }
+        }
+        if let Some(cameras) = &self.cameras {
+            parts.push(format!("e.camera IN ({})", vec!["?"; cameras.len()].join(",")));
+            values.extend(cameras.iter().map(|c| Value::from(*c)));
         }
         if let Some((first, last)) = self.hours {
             let join = if first < last { "AND" } else { "OR" };
@@ -48,6 +65,7 @@ impl Filter {
             ("e.channel_name", self.channels.clone()),
             ("e.status", codes(self.statuses.iter().map(|s| s.code()).collect())),
             ("e.verdict", codes(self.verdicts.iter().map(|v| v.code()).collect())),
+            ("e.severity", codes(self.severities.iter().map(|v| v.code()).collect())),
         ] {
             if !chosen.is_empty() {
                 parts.push(format!("{column} IN ({})", vec!["?"; chosen.len()].join(",")));

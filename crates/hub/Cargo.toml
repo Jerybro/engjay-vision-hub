@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 ingest.workspace = true
+detect.workspace = true
 model.workspace = true
 store.workspace = true
 web.workspace = true
@@ -17,3 +18,6 @@ base64.workspace = true
 png.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

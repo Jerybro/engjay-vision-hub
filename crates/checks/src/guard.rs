@@ -5,16 +5,24 @@ use std::io;
 use std::path::Path;
 
 /// 數字小的在下面；只准上層用下層，同一層互不相用。新增 crate 要先在這裡登記。
-const LAYERS: [(&str, u8); 9] = [
+const LAYERS: [(&str, u8); 17] = [
     ("model", 0),
     ("store", 1),
+    ("brain", 1),
+    ("media", 1),
+    ("rules", 1),
+    ("detect", 2),
+    ("notify", 1),
     ("ingest", 2),
     ("search", 2),
     ("report", 2),
     ("verify", 2),
-    ("web", 3),
-    ("hub", 4),
-    ("checks", 4),
+    ("dataset", 3),
+    ("engine", 3),
+    ("assist", 3),
+    ("web", 4),
+    ("hub", 5),
+    ("checks", 5),
 ];
 const MAX_LINES: usize = 600;
 const MAX_WIDTH: usize = 200;

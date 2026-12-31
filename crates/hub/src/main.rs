@@ -13,8 +13,9 @@ use store::Store;
 use web::{App, Settings};
 
 const HELP: &str = "用法：
-  hub               啟動警報中心
+  hub               啟動視覺平台
   hub device 名稱   登記一台裝置，印出要填進裝置的網址
+  hub admin         忘記密碼時，用 HUB_PASSWORD 重設帳號 admin
   hub demo          用示範資料啟動，不碰正式資料
 設定用環境變數，見 README。";
 
@@ -29,6 +30,11 @@ fn main() -> ExitCode {
             let s = s.with_data("demo-data".into());
             demo::fill(&Store::open(s.data(), s.zone())?, now())?;
             serve(s)
+        }),
+        ["admin"] => settings().and_then(|s| {
+            web::reset_admin(&Store::open(s.data(), s.zone())?, &s, now())?;
+            println!("帳號 admin 的密碼已改成 HUB_PASSWORD 的內容");
+            Ok(())
         }),
         ["device", name] if !name.trim().is_empty() => settings().and_then(|s| device(&s, name.trim())),
         _ => {
@@ -64,6 +70,9 @@ fn device(settings: &Settings, name: &str) -> Result<(), Failure> {
 
 fn serve(settings: Settings) -> Result<(), Failure> {
     let address = settings.address();
+    if let Some(library) = settings.onnx_runtime() {
+        detect::load_runtime(library).map_err(|e| format!("HUB_ONNXRUNTIME 載入失敗：{e}"))?;
+    }
     let app = App::new(settings.clone(), Store::open(settings.data(), settings.zone())?)?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -72,7 +81,7 @@ fn serve(settings: Settings) -> Result<(), Failure> {
             let listener = tokio::net::TcpListener::bind(address)
                 .await
                 .map_err(|e| format!("無法使用 {address}：{e}"))?;
-            println!("警報中心已啟動：http://{address}（按 Ctrl+C 停止）");
+            println!("視覺平台已啟動：http://{address}（按 Ctrl+C 停止）");
             web::serve(listener, app).await?;
             Ok(())
         })

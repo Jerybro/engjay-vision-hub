@@ -3,17 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>登入警報中心</title>
+<title>登入視覺平台</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/controls.css">
+<link rel="stylesheet" href="/static/narrow.css">
 <script type="module" src="/static/login.js"></script>
 </head>
 <body class="login">
 <form>
-  <h1>警報中心</h1>
+  <h1>視覺平台</h1>
+  <label for="name">帳號</label>
+  <input id="name" autocomplete="username" required autofocus>
   <label for="password">密碼</label>
-  <input id="password" type="password" autocomplete="current-password" required autofocus>
+  <input id="password" type="password" autocomplete="current-password" required>
   <p class="wrong" role="alert"></p>
   <button class="main">登入</button>
 </form>
+<div id="tip" role="status" hidden></div>
 </body>
 </html>

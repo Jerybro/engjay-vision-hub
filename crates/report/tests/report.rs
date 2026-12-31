@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use chrono_tz::Asia::Taipei;
 use model::{Draft, Status, Verdict};
-use store::Store;
+use store::{Filter, Store};
 
 const MIDNIGHT: i64 = 1_798_128_000; // 2026-12-25 00:00 台北
 
@@ -14,6 +14,9 @@ fn add(store: &Store, id: &str, at: i64, channel: &str) -> i64 {
         channel_id: "1".into(),
         channel_name: channel.into(),
         happened_at: at,
+        severity: model::Severity::Medium,
+        task: None,
+        detail: String::new(),
         image: Err("無".into()),
         areas: vec![],
     };
@@ -53,7 +56,7 @@ fn numbers_are_counted_by_hand() {
     store.set_verdict(b, Verdict::Supported, "", "", "m").unwrap();
     store.set_verdict(c, Verdict::Rejected, "", "", "m").unwrap();
 
-    let s = report::summary(&store, day(25), day(25)).unwrap();
+    let s = report::summary(&store, day(25), day(25), &Filter::default()).unwrap();
     assert_eq!(s.total, 4);
     assert_eq!((s.handled.part, s.handled.whole, s.handled.percent), (3, 4, Some(75.0)));
     assert_eq!((s.false_rate.part, s.false_rate.whole), (1, 2));
@@ -63,14 +66,14 @@ fn numbers_are_counted_by_hand() {
         (s.channels[0].hours[0], s.channels[0].hours[1], s.channels[1].hours[23]),
         (1, 1, 1)
     );
-    let two = report::summary(&store, day(24), day(26)).unwrap();
+    let two = report::summary(&store, day(24), day(26), &Filter::default()).unwrap();
     assert_eq!(two.days.iter().map(|d| d.count).collect::<Vec<_>>(), [1, 4, 1]);
 }
 
 #[test]
 fn empty_period_has_no_percent() {
     let (_f, store) = open();
-    let s = report::summary(&store, day(1), day(2)).unwrap();
+    let s = report::summary(&store, day(1), day(2), &Filter::default()).unwrap();
     assert_eq!(
         (
             s.total,
@@ -87,7 +90,7 @@ fn empty_period_has_no_percent() {
 fn csv_cannot_run_formulas() {
     let (_f, store) = open();
     add(&store, "a", MIDNIGHT, "=cmd|' /C calc'!A0");
-    let text = String::from_utf8(report::csv(&store, day(25), day(25)).unwrap()).unwrap();
+    let text = String::from_utf8(report::csv(&store, day(25), day(25), &Filter::default()).unwrap()).unwrap();
     assert!(text.starts_with('\u{feff}') && text.contains(",'=cmd|"), "{text}");
     assert_eq!(text.lines().count(), 2);
 }

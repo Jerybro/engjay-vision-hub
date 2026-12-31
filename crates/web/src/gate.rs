@@ -18,6 +18,19 @@ impl Gate {
         ApiError: From<E>,
         E: Send + 'static,
     {
+        self.run_shared(move |s| work(s)).await
+    }
+
+    /// 給要把 Store 帶進另一條執行緒的長工作。
+    pub async fn run_shared<T, E>(
+        &self,
+        work: impl FnOnce(&Arc<Store>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        ApiError: From<E>,
+        E: Send + 'static,
+    {
         let store = Arc::clone(&self.0);
         match tokio::task::spawn_blocking(move || work(&store)).await {
             Ok(done) => done.map_err(ApiError::from),

@@ -1,0 +1,112 @@
+/* 窄螢幕與列印，要放在最後才蓋得過前面的 */
+@media (max-width: 900px) {
+  body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  nav {
+    flex-direction: row;
+    gap: 4px;
+    align-items: center;
+    overflow-x: auto;
+    padding: 8px 12px;
+  }
+  nav h1 {
+    padding: 0 8px 0 0;
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  nav h2,
+  .me small {
+    display: none;
+  }
+  .menu {
+    display: flex;
+  }
+  nav a {
+    padding: 7px 9px;
+    white-space: nowrap;
+  }
+  .me {
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  main {
+    padding: 14px 14px 30px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+@media print {
+  body {
+    display: block;
+    height: auto;
+  }
+  nav,
+  .page-head .tools {
+    display: none;
+  }
+  main {
+    overflow: visible;
+  }
+  * {
+    print-color-adjust: exact;
+  }
+}
+@media (max-width: 1100px) {
+  .big,
+  .player,
+  .map-grid,
+  .home-grid,
+  .find-grid,
+  .labeling,
+  .task-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-view {
+    position: static;
+  }
+  .w3,
+  .w4,
+  .w5 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .filter {
+    padding: 10px 14px;
+  }
+  .split,
+  .split.grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 38% minmax(0, 1fr);
+  }
+  .list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-2);
+  }
+  .row {
+    padding: 8px 14px;
+  }
+  .detail {
+    padding: 14px;
+  }
+  .figures > div {
+    padding: 0 16px;
+  }
+  .templates > div {
+    grid-template-columns: 1fr;
+  }
+  .task {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .task .tools {
+    grid-column: 1 / -1;
+  }
+}
